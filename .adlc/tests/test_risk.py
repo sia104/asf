@@ -295,3 +295,20 @@ def test_public_first_publish_asks_the_real_remote(tmp_path: Path) -> None:
     command("git", "remote", "set-url", "origin", str(fresh), cwd=repo)
     assessment, _ = compute_tier(repo, "master", "public")
     assert assessment.tier == HIGH  # a stale tracking ref does not count
+
+
+@pytest.mark.parametrize(
+    ("path", "tier"),
+    [
+        ("tests/test_asf_launcher.py", HIGH),
+        ("src/asf/launcher.py", HIGH),
+        ("specs/asf-v1.md", HIGH),
+        ("pyproject.toml", HIGH),
+        ("docs/notes.md", LOW),
+    ],
+)
+def test_factory_repository_configuration(path: str, tier: str) -> None:
+    project = parse_workflow(
+        (PROJECT_ROOT / PROJECT_WORKFLOW).read_text(encoding="utf-8")
+    )
+    assert assess([path], [], PRIVATE, project).tier == tier

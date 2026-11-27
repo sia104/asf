@@ -8,6 +8,7 @@ import platform
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -151,6 +152,21 @@ SHADOWING_CONFIGS = (
     ".ruff.toml",
 )
 COLLECT_ONLY = re.compile(r"--collect-only|(?<![\w-])--co(?![\w-])")
+
+
+PROTECTED_TOOLS = ("mypy", "ruff", "pytest")
+
+
+def protected_tool_tables(text: str) -> dict[str, Any]:
+    """The [tool.mypy], [tool.ruff] and [tool.pytest] tables of a TOML file.
+
+    Any change to them, including overrides that keep every protected
+    fragment, needs explicit human approval on the base branch.
+    """
+    tools = tomllib.loads(text).get("tool", {})
+    if not isinstance(tools, dict):
+        return {}
+    return {name: tools.get(name) for name in PROTECTED_TOOLS}
 
 
 def workflow_triggers(text: str) -> str:
@@ -405,6 +421,22 @@ def quality_gate_issues(
                         "quality-gate-configuration-changed",
                         f"{shadow} next to {relative} would override its protected "
                         "settings",
+                        human_approval=True,
+                    )
+                )
+        for ref in refs if relative.endswith(".toml") else []:
+            base_text = command_output(project_root, "git", "show", f"{ref}:{relative}")
+            if base_text is None:
+                continue
+            try:
+                changed = protected_tool_tables(base_text) != protected_tool_tables(text)
+            except tomllib.TOMLDecodeError:
+                changed = True
+            if changed:
+                problems.append(
+                    issue(
+                        "quality-gate-configuration-changed",
+                        f"{relative} changes protected tool settings relative to {ref}",
                         human_approval=True,
                     )
                 )

@@ -17,13 +17,22 @@ CORE_DIRECTORY = ".adlc"
 CORE_MODULE = "asf_cli"
 
 
+class LauncherError(ValueError):
+    """The command line cannot be dispatched unambiguously."""
+
+
 def requested_project_root(argv: Sequence[str]) -> str | None:
+    values: list[str] = []
     for index, value in enumerate(argv):
+        if value == "--":
+            break
         if value == "--project-root" and index + 1 < len(argv):
-            return argv[index + 1]
-        if value.startswith("--project-root="):
-            return value.split("=", 1)[1]
-    return None
+            values.append(argv[index + 1])
+        elif value.startswith("--project-root="):
+            values.append(value.split("=", 1)[1])
+    if len(values) > 1:
+        raise LauncherError("--project-root may be given only once")
+    return values[0] if values else None
 
 
 def find_project_root(argv: Sequence[str]) -> Path:
@@ -45,7 +54,11 @@ def find_project_root(argv: Sequence[str]) -> Path:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
-    project_root = find_project_root(arguments)
+    try:
+        project_root = find_project_root(arguments)
+    except LauncherError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     core = project_root / CORE_DIRECTORY / f"{CORE_MODULE}.py"
     if not core.is_file():
         print(

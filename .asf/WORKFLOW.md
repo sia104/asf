@@ -53,6 +53,7 @@ factory-code = [
   "skills/**",
   "evals/**",
   "specs/**",
+  "tests/**",
   "pyproject.toml",
   "uv.lock",
 ]

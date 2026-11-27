@@ -862,6 +862,7 @@ def test_weakened_quality_gates_block_preflight_runs_and_gates(tmp_path: Path) -
         "shadowing-pytest-ini",
         "collect-only",
         "manual-trigger",
+        "mypy-override",
         "change-gate-command",
         "conditional-step",
         "quoted-conditional-step",
@@ -908,6 +909,15 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
             text.replace('addopts = "-ra"', 'addopts = "-ra --collect-only"'),
             encoding="utf-8",
         )
+        code = "quality-gate-configuration-changed"
+    elif mutation == "mypy-override":
+        pyproject = repo / ".adlc" / "pyproject.toml"
+        text = pyproject.read_text(encoding="utf-8")
+        pyproject.write_text(
+            text + '\n[[tool.mypy.overrides]]\nmodule = "evidence"\nignore_errors = true\n',
+            encoding="utf-8",
+        )
+        assert "strict = true" in pyproject.read_text(encoding="utf-8")
         code = "quality-gate-configuration-changed"
     elif mutation == "manual-trigger":
         workflow = repo / ".github" / "workflows" / "adlc.yml"
@@ -1178,6 +1188,7 @@ def test_gates_do_not_inherit_tool_overrides(
         (repo / ".adlc" / "evidence" / "runs" / run_id / record["evidence"][0]).read_text()
     )
     assert "PYTEST_ADDOPTS" not in executed["stdout"]
+    assert "GIT_CONFIG_NOSYSTEM=1" in executed["stdout"]
     assert "PYTHONPATH" not in executed["stdout"]
     assert set(executed["environment"]) <= set(evidence.GATE_ENVIRONMENT)
 
@@ -1296,3 +1307,38 @@ def test_event_gap_is_rejected(tmp_path: Path) -> None:
     result = asf(repo, "run", "validate", run_id, check=False)
     assert result.returncode == 2
     assert "event journal" in result.stderr
+
+
+def test_operational_edges_work_in_a_sparse_checkout(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    command("git", "update-index", "--skip-worktree", "AGENTS.md", cwd=repo)
+    asf(repo, "run", "transition", run_id, "waiting-usage", "--reason", "limit")
+    asf(repo, "run", "resume", run_id)
+    asf(repo, "run", "transition", run_id, "abandoned", "--reason", "sparse")
+    assert state_of(repo, run_id) == "abandoned"
+
+
+def test_resume_is_only_possible_through_run_resume(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    asf(repo, "run", "transition", run_id, "waiting-usage", "--reason", "limit")
+    result = asf(repo, "run", "transition", run_id, "intake", check=False)
+    assert result.returncode == 2
+    assert "use `asf run resume`" in result.stderr
+    asf(repo, "run", "transition", run_id, "escalated", "--reason", "bound")
+    nested = asf(
+        repo, "run", "transition", run_id, "waiting-usage", "--reason", "x", check=False
+    )
+    assert nested.returncode == 2
+    assert "use `asf run resume`" in nested.stderr
+
+
+def test_duplicate_project_root_is_refused(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    result = asf(
+        repo, "--project-root", str(repo), "--project-root", str(tmp_path), "tier",
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "only once" in result.stderr

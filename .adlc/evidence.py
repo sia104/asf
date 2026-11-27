@@ -205,6 +205,8 @@ def command_succeeds(*command: str, cwd: Path) -> bool:
 # PYTEST_ADDOPTS, PYTHONPATH or tool configuration overrides cannot change what
 # a required command actually checks.
 GATE_ENVIRONMENT = (
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_NOSYSTEM",
     "HOME",
     "LANG",
     "LC_ALL",
@@ -1529,16 +1531,30 @@ def transition_run(
     evidence: Sequence[str] = (),
     decision: dict[str, Any] | None = None,
     expected: tuple[str, int] | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     reject_sensitive_text(reason, "reason")
     references = list(evidence)
 
     def transition(manifest: dict[str, Any]) -> None:
         ensure_evidence_refs(manifest, references)
-        snapshot = repository_state(project_root)
         state = manifest_lifecycle(manifest)
         if expected is not None and expected != (state.current_state, state.visit):
             raise EvidenceError("run state changed concurrently; nothing recorded")
+        if (target == state.resume_target) != resume:
+            raise EvidenceError(
+                "use `asf run resume` to return to the prior state"
+                if not resume
+                else "the run cannot resume to that state"
+            )
+        # Only edges whose guard inspects the working tree need a full,
+        # tree-bound snapshot; operational edges record the HEAD they saw.
+        tree_bound = (state.current_state, target) == ("building", "reviewing")
+        snapshot = (
+            repository_state(project_root)
+            if tree_bound
+            else {"head": git_head(project_root)}
+        )
         try:
             next_state = advance_lifecycle(state, target)
         except LifecycleError as error:
@@ -1551,7 +1567,7 @@ def transition_run(
                 raise EvidenceError("run state changed while awaiting confirmation")
             manifest["human_decisions"].append(decision)
         enforce_transition(manifest, state, target, reason, root, project_root)
-        if repository_state(project_root) != snapshot:
+        if tree_bound and repository_state(project_root) != snapshot:
             raise EvidenceError("the repository changed while the transition was checked")
         apply_transition_record(
             manifest,
@@ -1609,6 +1625,7 @@ def resume_run(
         reason,
         decision=decision,
         expected=(state.current_state, state.visit),
+        resume=True,
     )
 
 

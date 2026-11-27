@@ -340,7 +340,11 @@ REDIRECTING_GIT_VARIABLES = (
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if sum(1 for item in raw if item.split("=", 1)[0] == "--project-root") > 1:
+        print("error: --project-root may be given only once", file=sys.stderr)
+        return EXIT_ERROR
+    args = parser.parse_args(raw)
     redirected = sorted(name for name in REDIRECTING_GIT_VARIABLES if name in os.environ)
     if redirected:
         print(

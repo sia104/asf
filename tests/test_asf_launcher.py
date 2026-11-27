@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from asf.launcher import find_project_root, requested_project_root
+from asf.launcher import LauncherError, find_project_root, requested_project_root
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -113,4 +113,6 @@ def test_project_root_resolution(tmp_path: Path) -> None:
     assert requested_project_root(["--project-root", "x", "tier"]) == "x"
     assert requested_project_root(["--project-root=y"]) == "y"
     assert requested_project_root(["tier"]) is None
+    with pytest.raises(LauncherError):
+        requested_project_root(["--project-root", "a", "--project-root=b"])
     assert find_project_root(["--project-root", str(tmp_path)]) == tmp_path.resolve()
