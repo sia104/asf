@@ -317,18 +317,36 @@ def hidden_index_flags(project_root: Path) -> list[str]:
 
 
 def base_published_on_origin(project_root: Path, base_branch: str) -> bool:
-    """Ask the real remote (not a cached tracking ref) whether base exists."""
-    if _git(project_root, "remote", "get-url", "origin").returncode != 0:
+    """Ask the real remote (not a cached tracking ref) whether base exists.
+
+    Both the fetch and the push destination of ``origin`` must already have
+    the base branch; a push URL pointing at an empty repository is a first
+    publication.
+    """
+    fetch_url = _git(project_root, "remote", "get-url", "origin")
+    if fetch_url.returncode != 0:
         return False
-    result = _git(
-        project_root, "ls-remote", "--exit-code", "--heads", "origin", base_branch
+    push_url = _git(project_root, "remote", "get-url", "--push", "origin")
+    destinations = dict.fromkeys(
+        item.stdout.strip() for item in (fetch_url, push_url) if item.returncode == 0
     )
-    if result.returncode == 0:
-        return True
-    if result.returncode == 2:
-        return False
-    detail = (result.stderr or result.stdout).strip() or "failed"
-    raise RiskError(f"cannot determine whether origin has {base_branch!r}: {detail}")
+    for destination in destinations:
+        result = _git(
+            project_root,
+            "ls-remote",
+            "--exit-code",
+            "--heads",
+            destination,
+            base_branch,
+        )
+        if result.returncode == 2:
+            return False
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip() or "failed"
+            raise RiskError(
+                f"cannot determine whether {destination} has {base_branch!r}: {detail}"
+            )
+    return True
 
 
 def _workflow_at_ref(project_root: Path, ref: str) -> RiskConfig | None:

@@ -880,6 +880,7 @@ def test_weakened_quality_gates_block_preflight_runs_and_gates(tmp_path: Path) -
         "collect-only",
         "manual-trigger",
         "mypy-override",
+        "working-directory-default",
         "change-gate-command",
         "conditional-step",
         "quoted-conditional-step",
@@ -933,6 +934,17 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
             encoding="utf-8",
         )
         code = "quality-gate-configuration-changed"
+    elif mutation == "working-directory-default":
+        workflow = repo / ".github" / "workflows" / "adlc.yml"
+        text = workflow.read_text(encoding="utf-8")
+        workflow.write_text(
+            text.replace(
+                "jobs:\n", "defaults:\n  run:\n    working-directory: nested\n\njobs:\n"
+            ),
+            encoding="utf-8",
+        )
+        assert "working-directory: nested" in workflow.read_text(encoding="utf-8")
+        code = "quality-gate-weakened"
     elif mutation == "mypy-override":
         pyproject = repo / ".adlc" / "pyproject.toml"
         text = pyproject.read_text(encoding="utf-8")
@@ -1441,3 +1453,124 @@ def test_remote_with_branches_but_no_default_fails_closed(tmp_path: Path) -> Non
     )
     tier = asf(repo, "tier", check=False)
     assert tier.returncode == 2
+
+
+def seed_building_run(repo: Path, run_id: str) -> None:
+    """Move a real run to building through the library, as later steps will."""
+
+    def to_building(value: dict[str, Any]) -> None:
+        state = new_lifecycle(run_id)
+        for target in ("awaiting-go", "planning", "sealing", "building"):
+            previous = state
+            state = advance_lifecycle(state, target)
+            value["transitions"].append(
+                {
+                    "from": previous.current_state,
+                    "to": target,
+                    "reason": "test seed",
+                    "evidence": [],
+                    "head": None,
+                    "recorded_at": "2026-11-27T00:00:00Z",
+                }
+            )
+        value["lifecycle"] = state.as_dict()
+
+    evidence.update_manifest(repo / ".adlc", run_id, to_building)
+
+
+def test_cli_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    command("git", "switch", "-c", "feature/review", cwd=repo)
+    seed_building_run(repo, run_id)
+    assert asf(repo, "run", "validate", run_id).returncode == 0
+
+    missing = asf(repo, "run", "transition", run_id, "reviewing", check=False)
+    assert missing.returncode == 2
+    assert "has not run" in missing.stderr
+    asf(repo, "gate", "run", run_id)
+    (repo / "README.md").write_text("changed after the gate\n", encoding="utf-8")
+    stale = asf(repo, "run", "transition", run_id, "reviewing", check=False)
+    assert stale.returncode == 2
+    assert "stale" in stale.stderr
+    asf(repo, "gate", "run", run_id)
+    asf(repo, "run", "transition", run_id, "reviewing")
+    value = manifest(repo, run_id)
+    assert value["lifecycle"]["current_state"] == "reviewing"
+    assert value["transitions"][-1]["head"] == (
+        command("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
+    )
+
+
+def test_run_new_refuses_first_public_publication(tmp_path: Path) -> None:
+    repo = tmp_path / "fresh"
+    repo.mkdir()
+    shutil.copytree(
+        PROJECT_ROOT / ".adlc",
+        repo / ".adlc",
+        ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
+    )
+    shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
+    request = tmp_path / "request.txt"
+    request.write_text("Build it.\n", encoding="utf-8")
+    result = command(
+        sys.executable,
+        ".adlc/asf_cli.py",
+        "--project-root",
+        str(repo),
+        "run",
+        "new",
+        "--request-file",
+        str(request),
+        cwd=repo,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "first publication of a public repository" in result.stderr
+    assert not (repo / ".git").exists()
+
+
+def test_input_files_resolve_from_the_invocation_directory(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    (repo / "request.txt").write_text("Wrong request.\n", encoding="utf-8")
+    subdirectory = repo / "specs"
+    (subdirectory / "request.txt").write_text("Right request.\n", encoding="utf-8")
+    result = command(
+        sys.executable,
+        str(repo / ".adlc" / "asf_cli.py"),
+        "run",
+        "new",
+        "--run-id",
+        "relative",
+        "--request-file",
+        "request.txt",
+        cwd=subdirectory,
+    )
+    assert result.stdout.strip() == "relative"
+    stored = repo / ".adlc/evidence/runs/relative/raw/inputs/original-request.txt"
+    assert stored.read_text(encoding="utf-8") == "Right request.\n"
+
+
+def test_local_base_behind_verified_origin_is_not_compared(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path, fast_gates=False)
+    other = tmp_path / "other"
+    command(
+        "git", "clone", str(tmp_path / "portable-asf.git"), str(other), cwd=tmp_path
+    )
+    command("git", "config", "user.email", "asf@example.invalid", cwd=other)
+    command("git", "config", "user.name", "ASF Test", cwd=other)
+    pyproject = other / ".adlc" / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8").replace(
+            'addopts = "-ra"', 'addopts = "-ra -q"'
+        ),
+        encoding="utf-8",
+    )
+    command("git", "commit", "-am", "approved tool change", cwd=other)
+    command("git", "push", cwd=other)
+
+    command("git", "fetch", "origin", cwd=repo)
+    command("git", "switch", "-c", "feature/rebased", "origin/master", cwd=repo)
+    result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+    codes = {item["code"] for item in json.loads(result.stdout)["issues"]}
+    assert "quality-gate-configuration-changed" not in codes

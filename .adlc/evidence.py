@@ -54,6 +54,7 @@ from lifecycle import (
 )
 from preflight import EXPECTED_ADLC_VERSION, QUALITY_GATE_ISSUE_CODES, run_preflight
 from preflight import quality_gate_issues as preflight_quality_gate_issues
+from risk import RiskError, base_published_on_origin
 
 SCHEMA_VERSION = "2.0"
 EVENT_SCHEMA_VERSION = "1.0"
@@ -823,6 +824,13 @@ def quality_gate_blockers(root: Path, project_root: Path, base_branch: str) -> N
         )
 
 
+def public_base_published(project_root: Path, base_branch: str) -> bool:
+    try:
+        return base_published_on_origin(project_root, base_branch)
+    except RiskError as error:
+        raise EvidenceError(str(error)) from error
+
+
 def create_run(args: argparse.Namespace) -> None:
     root = Path(args.root).resolve()
     project_root = Path.cwd().resolve()
@@ -847,6 +855,14 @@ def create_run(args: argparse.Namespace) -> None:
         raise EvidenceError(f"run already exists: {run_id}")
     try:
         config = load_config(root)
+        if config.repository_visibility == "public" and not public_base_published(
+            project_root, config.base_branch
+        ):
+            raise EvidenceError(
+                "first publication of a public repository is high risk and is not "
+                "done by `asf run new`; publish the base branch explicitly, or set "
+                "repository_visibility to private"
+            )
         bootstrap_project(project_root, config)
     except (ConfigError, GitOpsError) as error:
         raise EvidenceError(str(error)) from error
@@ -1254,9 +1270,12 @@ def verify_gate_execution(
 def ensure_required_gates_current(
     manifest: dict[str, Any], root: Path, project_root: Path
 ) -> None:
-    """Every required gate must have been executed by asf, passed, and be fresh."""
+    """Every required gate must have been executed by asf, passed, and be fresh.
+
+    ``manifest`` must come from ``load_run`` or ``update_manifest``, which verify
+    the ledger under the manifest lock.
+    """
     quality_gate_blockers(root, project_root, manifest["git"]["base_branch"])
-    verify_ledger(root, manifest["run_id"], manifest)
     state = repository_state(project_root)
     for gate in quality_gate_definitions(root):
         matching = [
@@ -1383,9 +1402,8 @@ def execute_gate(
 
 def gate_run(root: Path, project_root: Path, run_id: str, names: Sequence[str]) -> bool:
     """Execute required gates; return True only if every selected gate passed."""
-    manifest = load_run(root, run_id)
+    manifest = load_run(root, run_id)  # verified under the manifest lock
     require_open_run(manifest)
-    verify_ledger(root, run_id, manifest)
     quality_gate_blockers(root, project_root, manifest["git"]["base_branch"])
     if git_head(project_root) is None:
         raise EvidenceError("gates require a commit at HEAD")
@@ -1729,15 +1747,13 @@ def record_risk_assessment(
 
 def show_command(args: argparse.Namespace) -> None:
     root = Path(args.root).resolve()
-    manifest = load_run(root, args.run_id)
-    verify_ledger(root, args.run_id, manifest)
+    manifest = load_run(root, args.run_id)  # verified under the manifest lock
     print(json.dumps(manifest["lifecycle"], indent=2, sort_keys=True))
 
 
 def validate_command(args: argparse.Namespace) -> None:
     root = Path(args.root).resolve()
-    manifest = load_run(root, args.run_id)
-    verify_ledger(root, args.run_id, manifest)
+    load_run(root, args.run_id)  # verified under the manifest lock
     print(f"valid run: {args.run_id}")
 
 
@@ -1800,8 +1816,7 @@ def supporting_evidence(root: Path, references: list[str]) -> list[dict[str, Any
         if ":" not in reference:
             raise EvidenceError("support must use RUN_ID:RELATIVE_PATH")
         run_id, relative = reference.split(":", 1)
-        manifest = load_run(root, run_id)
-        verify_ledger(root, run_id, manifest)
+        manifest = load_run(root, run_id)  # verified under the manifest lock
         matching = [
             artifact
             for artifact in manifest["artifacts"]

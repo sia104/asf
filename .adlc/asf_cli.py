@@ -362,6 +362,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return EXIT_ERROR
+    invocation = Path.cwd()
+    for name in ("request_file", "file", "path"):
+        value = getattr(args, name, None)
+        if isinstance(value, str) and not Path(value).is_absolute():
+            # Input files are relative to where asf was invoked, not the root.
+            setattr(args, name, str((invocation / value).resolve()))
     project_root = project_root_for(args.project_root)
     os.chdir(project_root)
     # The core, its gate baseline and the evidence store are always the

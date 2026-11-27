@@ -344,3 +344,19 @@ def test_submodule_ignore_settings_cannot_hide_a_gitlink_update(tmp_path: Path) 
     assessment, _ = compute_tier(repo, "master", "private")
     assert "payments" in assessment.changed_paths
     assert assessment.tier == HIGH
+
+
+def test_first_publish_checks_the_push_destination(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, DEFAULT_TEXT)
+    published = tmp_path / "published.git"
+    command("git", "init", "--bare", "-b", "master", str(published), cwd=tmp_path)
+    command("git", "remote", "add", "origin", str(published), cwd=repo)
+    command("git", "push", "origin", "master", cwd=repo)
+    (repo / "README.md").write_text("docs\n", encoding="utf-8")
+    assert compute_tier(repo, "master", "public")[0].tier == LOW
+
+    empty = tmp_path / "empty-public.git"
+    command("git", "init", "--bare", "-b", "master", str(empty), cwd=tmp_path)
+    command("git", "remote", "set-url", "--push", "origin", str(empty), cwd=repo)
+    assessment, _ = compute_tier(repo, "master", "public")
+    assert assessment.tier == HIGH

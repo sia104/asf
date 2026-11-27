@@ -295,6 +295,13 @@ def trusted_base_refs(project_root: Path, base_branch: str) -> list[str]:
             f"origin/{default} is not up to date with origin; fetch it before "
             "comparing quality gates or computing the tier"
         )
+    local = f"refs/heads/{base_branch}"
+    if local in refs:
+        local_head = command_output(project_root, "git", "rev-parse", "--verify", local)
+        if local_head != tip and command_succeeds(
+            project_root, "git", "merge-base", "--is-ancestor", local, tracking
+        ):
+            refs.remove(local)  # strictly behind the verified origin tip
     return refs
 
 
@@ -313,7 +320,8 @@ def base_refs_for(project_root: Path, base_branch: str) -> list[str]:
 # Textual (not structural) detection of conditional or failure-tolerant
 # execution, including quoted keys, flow mappings and YAML merge keys.
 CONDITIONAL_EXECUTION = re.compile(
-    r"""(?:^|[\s{,])["']?(?:if|continue-on-error|env)["']?\s*:|<<\s*:|GITHUB_ENV""",
+    r"""(?:^|[\s{,])["']?(?:if|continue-on-error|env|defaults|working-directory|shell)"""
+    r"""["']?\s*:|<<\s*:|GITHUB_ENV""",
     re.M,
 )
 
@@ -403,8 +411,9 @@ def quality_gate_issues(
             issue(
                 "quality-gate-weakened",
                 f"{baseline.get('workflow')} uses `if:`, `continue-on-error:`, `env:`, "
-                "GITHUB_ENV or a YAML merge key; required commands must run "
-                "unconditionally, in a default environment, and fail the job",
+                "`defaults:`, `working-directory:`, `shell:`, GITHUB_ENV or a YAML "
+                "merge key; required commands must run unconditionally, in the "
+                "default directory and environment, and fail the job",
                 human_approval=True,
             )
         )
