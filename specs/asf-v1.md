@@ -1,8 +1,8 @@
 # Autonomous Software Factory (ASF) V1 Specification
 
-Status: **Pending human approval** (design decisions D1–D8 approved 2026-11-27; full spec not yet approved)
+Status: **Approved** (2026-11-27; D6 amended at approval)
 
-ASF V1 is the next version of this repository (ADLC → ASF). ADLC's evidence, lifecycle and ratchet code is reused and hardened.
+ASF V1 lives in its own repository, `sia104/asf`, seeded from ADLC V0.6 history. ADLC's evidence, lifecycle and ratchet code is reused and hardened. `sia104/ADLC` stays as the V0.6 release line.
 
 ## 1. Request
 
@@ -17,7 +17,7 @@ Build an autonomous software factory: a spec or goal goes in; tested, working, d
 | D3 | **Merge: the agent always merges** once its tier's gates pass. The human is notified, not asked. |
 | D4 | **High-risk changes: the agent merges behind stricter gates**: GitHub CI plus a second independent cross-family reviewer, with a post-merge notification. |
 | D5 | **Modes in V1: Build, Lab, Maintain, Release.** |
-| D6 | **Location: evolve this ADLC repo.** |
+| D6 | **Location: a new private repository, `sia104/asf`, seeded from ADLC V0.6 history** (amended at approval; originally "evolve this ADLC repo"). |
 | D7 | **Machines: this Mac** (interactive and product work) **plus an existing Linux box over Tailscale** (unattended, overnight and lab runs). |
 | D8 | **The human role is intent, taste, real data and anything published**, not line-by-line diff review. |
 
@@ -153,7 +153,7 @@ Replace AGENTS.md rules "CI must pass before merge" and "humans control merge" w
 
 ## 11. Repository layout
 
-Factory repo (this one): `asf/` (core, evolved from `.adlc/`), `skills/` (source for all skills), `evals/` (factory benchmark specs and tamper tests), `specs/`.
+Factory repo (`sia104/asf`): `asf/` (core, evolved from `.adlc/`), `skills/` (source for all skills), `evals/` (factory benchmark specs and tamper tests), `specs/`.
 
 Consuming project:
 ```
