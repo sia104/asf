@@ -30,6 +30,8 @@ infra-deploy = [
   "k8s",
   "kubernetes",
   "helm",
+  "charts",
+  "Chart.yaml",
   "ansible",
   "Dockerfile*",
   "*compose*.y*ml",

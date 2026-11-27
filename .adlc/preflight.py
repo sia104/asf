@@ -171,6 +171,62 @@ COLLECT_ONLY = re.compile(r"--collect-only|(?<![\w-])--co(?![\w-])")
 PROTECTED_TOOLS = ("mypy", "ruff", "pytest")
 
 
+def collects_only(relative: str, text: str) -> bool:
+    """Whether a protected config makes pytest collect without running tests.
+
+    TOML files are judged by their parsed pytest options, so comments that
+    merely mention the flag are fine; an unparsable file counts as weakening.
+    """
+    if not relative.endswith(".toml"):
+        return bool(COLLECT_ONLY.search(text))
+    try:
+        tools = tomllib.loads(text).get("tool", {})
+    except tomllib.TOMLDecodeError:
+        return True
+    pytest_table = tools.get("pytest", {}) if isinstance(tools, dict) else {}
+    options = (
+        pytest_table.get("ini_options", {}) if isinstance(pytest_table, dict) else {}
+    )
+    addopts = options.get("addopts", "") if isinstance(options, dict) else ""
+    values = addopts if isinstance(addopts, list) else [addopts]
+    return any(COLLECT_ONLY.search(str(item)) for item in values)
+
+
+ROOT_MYPY_SOURCES = ("mypy.ini", ".mypy.ini", "pyproject.toml", "setup.cfg")
+
+
+def root_mypy_configuration(project_root: Path, ref: str | None) -> dict[str, str]:
+    """Mypy settings discovered from the project root (where gates run mypy).
+
+    ``ref=None`` reads the working tree. Only the mypy-relevant part of shared
+    files is returned, so unrelated edits to them do not matter.
+    """
+    found: dict[str, str] = {}
+    for name in ROOT_MYPY_SOURCES:
+        if ref is None:
+            path = project_root / name
+            text = path.read_text(encoding="utf-8") if path.is_file() else None
+        else:
+            text = command_output(project_root, "git", "show", f"{ref}:{name}")
+        if text is None:
+            continue
+        if name == "pyproject.toml":
+            try:
+                table = tomllib.loads(text).get("tool", {}).get("mypy")
+            except tomllib.TOMLDecodeError:
+                found[name] = "<unparsable>"
+                continue
+            if table is not None:
+                found[name] = json.dumps(table, sort_keys=True)
+        elif name == "setup.cfg":
+            sections = re.findall(r"^\[mypy[^\]]*\][^\[]*", text, re.M)
+            if sections:
+                found[name] = "".join(section.strip() for section in sections)
+        else:
+            found[name] = text.strip()
+    return found
+
+
 def protected_tool_tables(text: str) -> dict[str, Any]:
     """The [tool.mypy], [tool.ruff] and [tool.pytest] tables of a TOML file.
 
@@ -374,7 +430,8 @@ def base_refs_for(project_root: Path, base_branch: str) -> list[str]:
 # Textual (not structural) detection of conditional or failure-tolerant
 # execution, including quoted keys, flow mappings and YAML merge keys.
 CONDITIONAL_EXECUTION = re.compile(
-    r"""(?:^|[\s{,])["']?(?:if|continue-on-error|env|defaults|working-directory|shell)"""
+    r"""(?:^|[\s{,])["']?(?:if|continue-on-error|env|defaults|working-directory|shell"""
+    r"""|ref|repository)"""
     r"""["']?\s*:|<<\s*:|GITHUB_ENV""",
     re.M,
 )
@@ -522,7 +579,7 @@ def quality_gate_issues(
                         human_approval=True,
                     )
                 )
-        if COLLECT_ONLY.search(text):
+        if collects_only(relative, text):
             problems.append(
                 issue(
                     "quality-gate-configuration-changed",
@@ -539,6 +596,17 @@ def quality_gate_issues(
                         human_approval=True,
                     )
                 )
+    current_mypy = root_mypy_configuration(project_root, None)
+    for ref in refs:
+        if root_mypy_configuration(project_root, ref) != current_mypy:
+            problems.append(
+                issue(
+                    "quality-gate-configuration-changed",
+                    f"mypy configuration discovered from the project root differs "
+                    f"from {ref}",
+                    human_approval=True,
+                )
+            )
     return problems
 
 

@@ -891,6 +891,7 @@ def test_weakened_quality_gates_block_preflight_runs_and_gates(tmp_path: Path) -
         "working-directory-default",
         "nested-pytest-ini",
         "list-triggers",
+        "checkout-ref",
         "change-gate-command",
         "conditional-step",
         "quoted-conditional-step",
@@ -949,6 +950,19 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
             '[pytest]\naddopts = -m "not integration"\n', encoding="utf-8"
         )
         code = "quality-gate-configuration-changed"
+    elif mutation == "checkout-ref":
+        workflow = repo / ".github" / "workflows" / "adlc.yml"
+        text = workflow.read_text(encoding="utf-8")
+        workflow.write_text(
+            text.replace(
+                "uses: actions/checkout@v4\n",
+                "uses: actions/checkout@v4\n        with:\n"
+                "          ref: ${{ github.event.pull_request.base.sha }}\n",
+            ),
+            encoding="utf-8",
+        )
+        assert "base.sha" in workflow.read_text(encoding="utf-8")
+        code = "quality-gate-weakened"
     elif mutation == "list-triggers":
         workflow = repo / ".github" / "workflows" / "adlc.yml"
         text = workflow.read_text(encoding="utf-8")
@@ -1696,8 +1710,27 @@ def test_shadow_detection_follows_tool_resolution(tmp_path: Path) -> None:
             if item["code"] == "quality-gate-configuration-changed"
         ]
 
-    # A nested fixture config and a root mypy.ini are not what the gates use
-    # (the core mypy gate runs with --config-file .adlc/pyproject.toml).
+    # A nested fixture config is not what the gates resolve.
+    (repo / "mypy.ini").unlink()
     assert configuration_issues() == []
+    # The original mypy gate discovers configuration from the project root.
+    (repo / "mypy.ini").write_text("[mypy]\nignore_errors = True\n", encoding="utf-8")
+    assert any("project root" in item for item in configuration_issues())
+    (repo / "mypy.ini").unlink()
     (sample / "ruff.toml").write_text("lint.ignore = ['F']\n", encoding="utf-8")
     assert any("ruff.toml" in item for item in configuration_issues())
+
+
+def test_comment_mentioning_collect_only_is_not_weakening(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path, fast_gates=False)
+    pyproject = repo / ".adlc" / "pyproject.toml"
+    pyproject.write_text(
+        "# never run pytest --collect-only as a gate\n"
+        + pyproject.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    command("git", "commit", "-am", "document", cwd=repo)
+    command("git", "push", cwd=repo)
+    result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+    codes = {item["code"] for item in json.loads(result.stdout)["issues"]}
+    assert "quality-gate-configuration-changed" not in codes
