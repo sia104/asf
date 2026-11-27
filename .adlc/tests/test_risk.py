@@ -59,6 +59,7 @@ def command(*args: str, cwd: Path) -> str:
         ("services/api/Dockerfile.prod", "infra-deploy"),
         ("docker-compose.yml", "infra-deploy"),
         ("charts/api/values.yaml", "infra-deploy"),
+        ("overlays/production/kustomization.yaml", "infra-deploy"),
         (".github/workflows/ci.yml", "ci"),
         (".github/CODEOWNERS", "ci"),
         (".gitlab-ci.yml", "ci"),

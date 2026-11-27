@@ -810,6 +810,7 @@ def test_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
         ("evaluating", "hardening", 3),
         ("hardening", "landing", 4),
         ("landing", "landed", 2),
+        ("learning", "closed", 2),
     ],
 )
 def test_every_unimplemented_exit_fails_closed(
@@ -819,7 +820,7 @@ def test_every_unimplemented_exit_fails_closed(
     run_id = create_run(repo, tmp_path)
     state = new_lifecycle(run_id)
     path = ("awaiting-go", "planning", "sealing", "building", "reviewing")
-    for item in (*path, "evaluating", "hardening", "landing"):
+    for item in (*path, "evaluating", "hardening", "landing", "landed", "learning"):
         if state.current_state == source:
             break
         state = advance_lifecycle(state, item)
@@ -1683,15 +1684,20 @@ def test_tool_config_files_are_judged_by_content_and_base(tmp_path: Path) -> Non
     (fixture / "pyproject.toml").write_text(
         '[project]\nname = "sample"\n', encoding="utf-8"
     )
-    approved = repo / ".adlc" / "tests" / "fixtures" / "pytest.ini"
+    approved = repo / ".adlc" / "tests" / "pytest.ini"  # resolved by the gate
     approved.write_text("[pytest]\n", encoding="utf-8")
     command("git", "add", ".", cwd=repo)
-    command("git", "commit", "-m", "fixtures approved on base", cwd=repo)
+    command("git", "commit", "-m", "config approved on base", cwd=repo)
     command("git", "push", cwd=repo)
     command("git", "switch", "-c", "feature/fixtures", cwd=repo)
-    result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
-    codes = {item["code"] for item in json.loads(result.stdout)["issues"]}
-    assert "quality-gate-configuration-changed" not in codes
+
+    def configuration_codes() -> set[str]:
+        result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+        return {item["code"] for item in json.loads(result.stdout)["issues"]}
+
+    assert "quality-gate-configuration-changed" not in configuration_codes()
+    approved.write_text("[pytest]\naddopts = -x\n", encoding="utf-8")
+    assert "quality-gate-configuration-changed" in configuration_codes()
 
 
 def test_shadow_detection_follows_tool_resolution(tmp_path: Path) -> None:

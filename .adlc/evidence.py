@@ -122,6 +122,10 @@ NOT_IMPLEMENTED_EXITS: dict[tuple[str, str], str] = {
         "harden scans and the README test are not implemented (step 4)"
     ),
     ("landing", "landed"): "`asf land` is not implemented (step 2)",
+    ("learning", "closed"): (
+        "recording retrospective completion (including an explicit no-lessons "
+        "outcome) is not implemented (step 2)"
+    ),
 }
 GOVERNANCE_CONTROLS: dict[str, dict[str, str]] = {
     "feature_branch": {
