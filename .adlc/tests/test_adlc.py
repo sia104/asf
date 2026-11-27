@@ -859,6 +859,9 @@ def test_weakened_quality_gates_block_preflight_runs_and_gates(tmp_path: Path) -
     [
         "drop-workflow-command",
         "drop-fragment",
+        "shadowing-pytest-ini",
+        "collect-only",
+        "manual-trigger",
         "change-gate-command",
         "conditional-step",
         "quoted-conditional-step",
@@ -892,6 +895,28 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
             encoding="utf-8",
         )
         assert injected in workflow.read_text(encoding="utf-8")
+        code = "quality-gate-weakened"
+    elif mutation == "shadowing-pytest-ini":
+        (repo / ".adlc" / "pytest.ini").write_text(
+            "[pytest]\naddopts = --collect-only\n", encoding="utf-8"
+        )
+        code = "quality-gate-configuration-changed"
+    elif mutation == "collect-only":
+        pyproject = repo / ".adlc" / "pyproject.toml"
+        text = pyproject.read_text(encoding="utf-8")
+        pyproject.write_text(
+            text.replace('addopts = "-ra"', 'addopts = "-ra --collect-only"'),
+            encoding="utf-8",
+        )
+        code = "quality-gate-configuration-changed"
+    elif mutation == "manual-trigger":
+        workflow = repo / ".github" / "workflows" / "adlc.yml"
+        text = workflow.read_text(encoding="utf-8")
+        workflow.write_text(
+            text.replace("on:\n  push:\n  pull_request:\n", "on:\n  workflow_dispatch:\n"),
+            encoding="utf-8",
+        )
+        assert "workflow_dispatch" in workflow.read_text(encoding="utf-8")
         code = "quality-gate-weakened"
     elif mutation == "drop-fragment":
         pyproject = repo / ".adlc" / "pyproject.toml"
@@ -1227,3 +1252,47 @@ def test_show_rejects_a_rolled_back_manifest(tmp_path: Path) -> None:
     result = asf(repo, "run", "show", run_id, check=False)
     assert result.returncode == 2
     assert "event journal extends beyond" in result.stderr
+
+
+def test_git_redirection_variables_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path))
+    result = asf(repo, "gate", "check", run_id, check=False)
+    assert result.returncode == 2
+    assert "unset GIT_WORK_TREE" in result.stderr
+
+
+def test_stale_tracking_ref_blocks_comparison(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    other = tmp_path / "other"
+    command("git", "clone", str(tmp_path / "portable-asf.git"), str(other), cwd=tmp_path)
+    command("git", "config", "user.email", "asf@example.invalid", cwd=other)
+    command("git", "config", "user.name", "ASF Test", cwd=other)
+    (other / "NEWS.md").write_text("upstream\n", encoding="utf-8")
+    command("git", "add", "NEWS.md", cwd=other)
+    command("git", "commit", "-m", "upstream change", cwd=other)
+    command("git", "push", cwd=other)
+
+    result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+    report = json.loads(result.stdout)
+    assert any(
+        "not up to date with origin" in item["message"] for item in report["issues"]
+    )
+    tier = asf(repo, "tier", check=False)
+    assert tier.returncode == 2
+    assert "not up to date" in tier.stderr
+    command("git", "fetch", "origin", cwd=repo)
+    assert asf(repo, "tier").returncode == 0
+
+
+def test_event_gap_is_rejected(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    events = repo / ".adlc" / "evidence" / "runs" / run_id / "events"
+    (events / "event-0003.json").write_text("{}", encoding="utf-8")
+    result = asf(repo, "run", "validate", run_id, check=False)
+    assert result.returncode == 2
+    assert "event journal" in result.stderr

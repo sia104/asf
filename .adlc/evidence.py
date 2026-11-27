@@ -732,12 +732,14 @@ def validate_events(root: Path, run_id: str, manifest: dict[str, Any]) -> None:
             raise EvidenceError(f"event chain mismatch: {path.name}")
         require_list(event.get("changes"), f"{path.name}.changes")
         previous_hash = sha256_file(path)
-    extras = list(
-        (run_directory(root, run_id) / "events").glob(
-            f"event-{manifest['revision'] + 1:04d}.json"
-        )
-    )
-    if extras:
+    expected = {
+        event_path(root, run_id, sequence).name
+        for sequence in range(1, manifest["revision"] + 1)
+    }
+    present = {
+        path.name for path in (run_directory(root, run_id) / "events").glob("*")
+    }
+    if present != expected:
         raise EvidenceError("event journal extends beyond manifest revision")
     final_event = load_json(event_path(root, run_id, manifest["revision"]))
     if final_event.get("manifest_sha256") != json_sha256(manifest):

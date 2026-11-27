@@ -321,9 +321,34 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# Variables that would make Git inspect a different repository, index or
+# working tree than the project asf was asked to operate on.
+REDIRECTING_GIT_VARIABLES = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_GRAFT_FILE",
+    "GIT_SHALLOW_FILE",
+)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    redirected = sorted(name for name in REDIRECTING_GIT_VARIABLES if name in os.environ)
+    if redirected:
+        print(
+            f"error: unset {', '.join(redirected)}; asf binds results to the "
+            "project's own repository, index and working tree",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
     project_root = project_root_for(args.project_root)
     os.chdir(project_root)
     # The core, its gate baseline and the evidence store are always the

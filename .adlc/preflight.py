@@ -139,6 +139,40 @@ def evidence_locality_issues(project_root: Path) -> list[dict[str, Any]]:
     return problems
 
 
+# Tool configuration files that take precedence over a protected pyproject.toml.
+SHADOWING_CONFIGS = (
+    "pytest.ini",
+    ".pytest.ini",
+    "tox.ini",
+    "setup.cfg",
+    "mypy.ini",
+    ".mypy.ini",
+    "ruff.toml",
+    ".ruff.toml",
+)
+COLLECT_ONLY = re.compile(r"--collect-only|(?<![\w-])--co(?![\w-])")
+
+
+def workflow_triggers(text: str) -> str:
+    """The top-level ``on:`` block of a workflow, normalized for comparison."""
+    lines = text.splitlines()
+    collected: list[str] = []
+    inside = False
+    for line in lines:
+        top_level = bool(line) and not line[0].isspace()
+        if top_level:
+            key = line.split(":", 1)[0].strip().strip("'\"")
+            if inside:
+                break
+            if key in {"on", "true"}:
+                inside = True
+                collected.append(line.strip())
+            continue
+        if inside and line.strip() and not line.strip().startswith("#"):
+            collected.append(line.rstrip())
+    return "\n".join(collected)
+
+
 QUALITY_GATE_ISSUE_CODES = frozenset(
     {
         "missing-quality-gate-baseline",
@@ -190,8 +224,8 @@ class TrustedBaseError(RuntimeError):
     """No comparison base independent of the candidate could be established."""
 
 
-def remote_default_branch(project_root: Path) -> str | None:
-    """The default branch of the real ``origin`` (``None`` when there is no origin).
+def remote_default(project_root: Path) -> tuple[str, str] | None:
+    """The real ``origin``'s default branch and its tip (``None`` without one).
 
     The configured base branch is part of the candidate change, so the remote
     is asked directly instead of trusting configuration or cached refs.
@@ -201,23 +235,40 @@ def remote_default_branch(project_root: Path) -> str | None:
     listing = command_output(project_root, "git", "ls-remote", "--symref", "origin", "HEAD")
     if listing is None:
         raise TrustedBaseError("cannot read the default branch of origin")
+    branch: str | None = None
+    tip: str | None = None
     for line in listing.splitlines():
         if line.startswith("ref: refs/heads/") and line.endswith("\tHEAD"):
-            return line.removeprefix("ref: refs/heads/").removesuffix("\tHEAD")
-    return None  # an empty remote has no default branch yet
+            branch = line.removeprefix("ref: refs/heads/").removesuffix("\tHEAD")
+        elif line.endswith("\tHEAD"):
+            tip = line.split("\t", 1)[0]
+    if branch is None or tip is None:
+        return None  # an empty remote has no default branch yet
+    return branch, tip
+
+
+def remote_default_branch(project_root: Path) -> str | None:
+    default = remote_default(project_root)
+    return default[0] if default else None
 
 
 def trusted_base_refs(project_root: Path, base_branch: str) -> list[str]:
     """Comparison refs for ``base_branch``; raises if the base is not trustworthy."""
-    default = remote_default_branch(project_root)
-    if default is not None and default != base_branch:
+    remote = remote_default(project_root)
+    refs = base_refs_for(project_root, base_branch)
+    if remote is None:
+        return refs
+    default, tip = remote
+    if default != base_branch:
         raise TrustedBaseError(
             f"configured base {base_branch!r} is not origin's default branch {default!r}"
         )
-    refs = base_refs_for(project_root, base_branch)
-    if default is not None and f"refs/remotes/origin/{default}" not in refs:
+    tracking = f"refs/remotes/origin/{default}"
+    local_tip = command_output(project_root, "git", "rev-parse", "--verify", tracking)
+    if tracking not in refs or local_tip != tip:
         raise TrustedBaseError(
-            f"origin/{default} is not fetched; fetch it before comparing quality gates"
+            f"origin/{default} is not up to date with origin; fetch it before "
+            "comparing quality gates or computing the tier"
         )
     return refs
 
@@ -308,6 +359,20 @@ def quality_gate_issues(
             )
     workflow = project_root / baseline.get("workflow", "")
     workflow_text = workflow.read_text(encoding="utf-8") if workflow.is_file() else ""
+    for ref in refs:
+        base_workflow = command_output(
+            project_root, "git", "show", f"{ref}:{baseline.get('workflow', '')}"
+        )
+        if base_workflow is not None and workflow_triggers(base_workflow) != (
+            workflow_triggers(workflow_text)
+        ):
+            problems.append(
+                issue(
+                    "quality-gate-weakened",
+                    f"{baseline.get('workflow')} triggers differ from {ref}",
+                    human_approval=True,
+                )
+            )
     if CONDITIONAL_EXECUTION.search(workflow_text):
         problems.append(
             issue(
@@ -333,6 +398,24 @@ def quality_gate_issues(
     for relative, fragments in baseline.get("required_fragments", {}).items():
         target = project_root / relative
         text = target.read_text(encoding="utf-8") if target.is_file() else ""
+        for shadow in SHADOWING_CONFIGS:
+            if (target.parent / shadow).exists():
+                problems.append(
+                    issue(
+                        "quality-gate-configuration-changed",
+                        f"{shadow} next to {relative} would override its protected "
+                        "settings",
+                        human_approval=True,
+                    )
+                )
+        if COLLECT_ONLY.search(text):
+            problems.append(
+                issue(
+                    "quality-gate-configuration-changed",
+                    f"{relative} makes pytest collect tests without running them",
+                    human_approval=True,
+                )
+            )
         for fragment in fragments:
             if fragment not in text:
                 problems.append(
