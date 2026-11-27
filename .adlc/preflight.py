@@ -186,18 +186,45 @@ def baseline_weakening(
     return findings
 
 
-def base_refs_for(project_root: Path, base_branch: str) -> list[str]:
-    """Existing comparison bases: configured base (local and origin) and origin/HEAD.
+class TrustedBaseError(RuntimeError):
+    """No comparison base independent of the candidate could be established."""
 
-    The remote's default branch is included because the configured base branch
-    is itself part of the candidate change.
+
+def remote_default_branch(project_root: Path) -> str | None:
+    """The default branch of the real ``origin`` (``None`` when there is no origin).
+
+    The configured base branch is part of the candidate change, so the remote
+    is asked directly instead of trusting configuration or cached refs.
     """
+    if not command_succeeds(project_root, "git", "remote", "get-url", "origin"):
+        return None
+    listing = command_output(project_root, "git", "ls-remote", "--symref", "origin", "HEAD")
+    if listing is None:
+        raise TrustedBaseError("cannot read the default branch of origin")
+    for line in listing.splitlines():
+        if line.startswith("ref: refs/heads/") and line.endswith("\tHEAD"):
+            return line.removeprefix("ref: refs/heads/").removesuffix("\tHEAD")
+    return None  # an empty remote has no default branch yet
+
+
+def trusted_base_refs(project_root: Path, base_branch: str) -> list[str]:
+    """Comparison refs for ``base_branch``; raises if the base is not trustworthy."""
+    default = remote_default_branch(project_root)
+    if default is not None and default != base_branch:
+        raise TrustedBaseError(
+            f"configured base {base_branch!r} is not origin's default branch {default!r}"
+        )
+    refs = base_refs_for(project_root, base_branch)
+    if default is not None and f"refs/remotes/origin/{default}" not in refs:
+        raise TrustedBaseError(
+            f"origin/{default} is not fetched; fetch it before comparing quality gates"
+        )
+    return refs
+
+
+def base_refs_for(project_root: Path, base_branch: str) -> list[str]:
+    """Existing local and remote-tracking refs of the configured base branch."""
     candidates = [f"refs/heads/{base_branch}", f"refs/remotes/origin/{base_branch}"]
-    remote_default = command_output(
-        project_root, "git", "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"
-    )
-    if remote_default:
-        candidates.append(remote_default)
     return [
         ref
         for ref in dict.fromkeys(candidates)
@@ -210,7 +237,8 @@ def base_refs_for(project_root: Path, base_branch: str) -> list[str]:
 # Textual (not structural) detection of conditional or failure-tolerant
 # execution, including quoted keys, flow mappings and YAML merge keys.
 CONDITIONAL_EXECUTION = re.compile(
-    r"""(?:^|[\s{,])["']?(?:if|continue-on-error)["']?\s*:|<<\s*:""", re.M
+    r"""(?:^|[\s{,])["']?(?:if|continue-on-error|env)["']?\s*:|<<\s*:|GITHUB_ENV""",
+    re.M,
 )
 
 
@@ -231,7 +259,10 @@ def quality_gate_issues(
         relative_baseline = baseline_path.relative_to(project_root).as_posix()
     except ValueError:
         relative_baseline = ""
-    refs = base_refs_for(project_root, base_branch) if relative_baseline else []
+    try:
+        refs = trusted_base_refs(project_root, base_branch) if relative_baseline else []
+    except TrustedBaseError as error:
+        return [issue("quality-gate-baseline-unreadable", str(error))]
     if not refs:
         problems.append(
             issue(
@@ -281,9 +312,9 @@ def quality_gate_issues(
         problems.append(
             issue(
                 "quality-gate-weakened",
-                f"{baseline.get('workflow')} uses `if:`, `continue-on-error:` or a "
-                "YAML merge key; required commands must run unconditionally and "
-                "fail the job",
+                f"{baseline.get('workflow')} uses `if:`, `continue-on-error:`, `env:`, "
+                "GITHUB_ENV or a YAML merge key; required commands must run "
+                "unconditionally, in a default environment, and fail the job",
                 human_approval=True,
             )
         )

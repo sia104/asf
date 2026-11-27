@@ -16,6 +16,8 @@ from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from preflight import TrustedBaseError, trusted_base_refs
+
 PROJECT_WORKFLOW = ".asf/WORKFLOW.md"
 DEFAULT_WORKFLOW = ".adlc/defaults/WORKFLOW.md"
 FRONT_MATTER = "+++"
@@ -240,13 +242,10 @@ def _ref_exists(project_root: Path, ref: str) -> bool:
 
 def base_refs(project_root: Path, base_branch: str) -> tuple[str, ...]:
     """Existing refs of the base branch: the published one and the local one."""
-    candidates = [f"refs/remotes/origin/{base_branch}", f"refs/heads/{base_branch}"]
-    remote_default = _git(project_root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
-    if remote_default.returncode == 0 and remote_default.stdout.strip():
-        candidates.append(remote_default.stdout.strip())
-    refs = tuple(
-        ref for ref in dict.fromkeys(candidates) if _ref_exists(project_root, ref)
-    )
+    try:
+        refs = tuple(trusted_base_refs(project_root, base_branch))
+    except TrustedBaseError as error:
+        raise RiskError(f"{error}; tier unknown") from error
     if not refs:
         raise RiskError(f"base branch {base_branch!r} does not exist; tier unknown")
     return refs

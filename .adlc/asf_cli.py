@@ -119,14 +119,15 @@ def tier(args: argparse.Namespace) -> int:
                     f"configured base {base_branch!r} differs from the run's recorded "
                     f"base {recorded!r}"
                 )
+        snapshot = evidence.repository_state(Path.cwd()) if args.run_id else None
         assessment, inputs = compute_tier(
             Path.cwd(), base_branch, config.repository_visibility, args.label
         )
     except (ConfigError, RiskError) as error:
         raise EvidenceError(f"risk tier cannot be computed: {error}") from error
     result = {**assessment.as_dict(), "inputs": inputs}
-    if args.run_id:
-        evidence.record_risk_assessment(root, Path.cwd(), args.run_id, result)
+    if args.run_id and snapshot is not None:
+        evidence.record_risk_assessment(root, Path.cwd(), args.run_id, result, snapshot)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
 

@@ -603,10 +603,15 @@ def test_gate_run_binds_result_to_head_and_tree_and_goes_stale(tmp_path: Path) -
     assert tree_changed.returncode == 2
     assert "stale" in tree_changed.stderr
 
+    command("git", "add", "README.md", cwd=repo)
+    command("git", "commit", "-m", "Commit the change", cwd=repo)
     asf(repo, "gate", "run", run_id)
     assert asf(repo, "gate", "check", run_id).returncode == 0
-    command("git", "add", "README.md", cwd=repo)
-    command("git", "commit", "-m", "Change head", cwd=repo)
+    # An empty commit moves HEAD but leaves the tree fingerprint unchanged, so
+    # only the HEAD binding can make this result stale.
+    fingerprint = evidence.working_tree_fingerprint(repo)
+    command("git", "commit", "--allow-empty", "-m", "Move head only", cwd=repo)
+    assert evidence.working_tree_fingerprint(repo) == fingerprint
     head_changed = asf(repo, "gate", "check", run_id, check=False)
     assert head_changed.returncode == 2
     assert "stale" in head_changed.stderr
@@ -1034,7 +1039,7 @@ def test_interrupted_update_is_recovered(tmp_path: Path) -> None:
     assert asf(repo, "run", "validate", run_id).returncode == 0
 
 
-def test_comparison_includes_the_remote_default_branch(tmp_path: Path) -> None:
+def test_candidate_base_is_checked_against_the_remote_default(tmp_path: Path) -> None:
     repo = make_repository(tmp_path, fast_gates=False)
     command("git", "fetch", "origin", cwd=repo)
     command(
@@ -1057,9 +1062,9 @@ def test_comparison_includes_the_remote_default_branch(tmp_path: Path) -> None:
     messages = [
         item["message"]
         for item in report["issues"]
-        if item["code"] == "quality-gate-baseline-weakened"
+        if item["code"] == "quality-gate-baseline-unreadable"
     ]
-    assert any("refs/remotes/origin/master" in message for message in messages)
+    assert any("not origin's default branch 'master'" in message for message in messages)
     assert result.returncode == 2
 
 
@@ -1130,3 +1135,95 @@ def test_lessons_reject_support_from_a_damaged_run(tmp_path: Path) -> None:
     )
     assert result.returncode == 2
     assert "does not match the final event" in result.stderr
+
+
+def test_gates_do_not_inherit_tool_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repository(tmp_path)
+    install_fast_quality_gate(repo, "env")
+    command("git", "commit", "-am", "Gate that prints its environment", cwd=repo)
+    command("git", "push", cwd=repo)
+    run_id = create_run(repo, tmp_path)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
+    monkeypatch.setenv("PYTHONPATH", "/tmp/injected")
+    asf(repo, "gate", "run", run_id)
+    record = gate_records(repo, run_id)[-1]
+    executed = json.loads(
+        (repo / ".adlc" / "evidence" / "runs" / run_id / record["evidence"][0]).read_text()
+    )
+    assert "PYTEST_ADDOPTS" not in executed["stdout"]
+    assert "PYTHONPATH" not in executed["stdout"]
+    assert set(executed["environment"]) <= set(evidence.GATE_ENVIRONMENT)
+
+
+def test_workflow_environment_overrides_are_weakening(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path, fast_gates=False)
+    command("git", "switch", "-c", "feature/env", cwd=repo)
+    workflow = repo / ".github" / "workflows" / "adlc.yml"
+    text = workflow.read_text(encoding="utf-8")
+    workflow.write_text(
+        text.replace(
+            "      - name: Test ADLC\n",
+            "      - name: Test ADLC\n        env:\n          PYTEST_ADDOPTS: --collect-only\n",
+        ),
+        encoding="utf-8",
+    )
+    result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+    report = json.loads(result.stdout)
+    assert "quality-gate-weakened" in {item["code"] for item in report["issues"]}
+    assert result.returncode == 2
+
+
+def test_candidate_cannot_choose_a_base_other_than_origins_default(
+    tmp_path: Path,
+) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    command("git", "switch", "-c", "feature/own-base", cwd=repo)
+    command("git", "branch", "trunk", cwd=repo)
+    config = repo / ".adlc" / "config.json"
+    config.write_text(
+        json.dumps({"base_branch": "trunk", "repository_visibility": "private"}),
+        encoding="utf-8",
+    )
+    result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+    report = json.loads(result.stdout)
+    messages = [
+        item["message"]
+        for item in report["issues"]
+        if item["code"] == "quality-gate-baseline-unreadable"
+    ]
+    assert any("not origin's default branch 'master'" in item for item in messages)
+    tier = asf(repo, "tier", check=False)
+    assert tier.returncode == 2
+    assert "not origin's default branch" in tier.stderr
+    recorded = asf(repo, "tier", "--run-id", run_id, check=False)
+    assert recorded.returncode == 2
+
+
+def test_stale_resume_expectation_is_rejected(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    asf(repo, "run", "transition", run_id, "waiting-usage", "--reason", "limit")
+    stale = ("waiting-usage", 1)
+    asf(repo, "run", "resume", run_id)
+    asf(repo, "spec", "record", run_id, "specs/feature.md")
+    asf(repo, "run", "transition", run_id, "awaiting-go")
+    with pytest.raises(evidence.EvidenceError, match="changed concurrently"):
+        evidence.transition_run(
+            repo / ".adlc", repo, run_id, "intake", "late resume", expected=stale
+        )
+    assert state_of(repo, run_id) == "awaiting-go"
+
+
+def test_show_rejects_a_rolled_back_manifest(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    path = repo / ".adlc" / "evidence" / "runs" / run_id / "manifest.json"
+    older = path.read_text(encoding="utf-8")
+    asf(repo, "evidence", "unverified", run_id, "c", "--reason", "r")
+    path.write_text(older, encoding="utf-8")
+    result = asf(repo, "run", "show", run_id, check=False)
+    assert result.returncode == 2
+    assert "event journal extends beyond" in result.stderr

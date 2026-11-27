@@ -201,8 +201,31 @@ def command_succeeds(*command: str, cwd: Path) -> bool:
     return True
 
 
+# Gates run with only these inherited variables, so host settings such as
+# PYTEST_ADDOPTS, PYTHONPATH or tool configuration overrides cannot change what
+# a required command actually checks.
+GATE_ENVIRONMENT = (
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TMPDIR",
+    "USER",
+)
+
+
+def gate_environment() -> dict[str, str]:
+    return {name: os.environ[name] for name in GATE_ENVIRONMENT if name in os.environ}
+
+
 def command_result(
-    command: Sequence[str], cwd: Path, timeout: int = 600
+    command: Sequence[str],
+    cwd: Path,
+    timeout: int = 600,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
@@ -212,6 +235,7 @@ def command_result(
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=env,
         )
     except FileNotFoundError:
         return subprocess.CompletedProcess(
@@ -1285,10 +1309,15 @@ def execute_gate(
 ) -> str:
     before_state = repository_state(project_root)
     started_at = utc_now()
+    environment = gate_environment()
     if gate["execution_mode"] == "shell":
-        result = command_result(["/bin/sh", "-c", gate["command"]], project_root)
+        result = command_result(
+            ["/bin/sh", "-c", gate["command"]], project_root, env=environment
+        )
     else:
-        result = command_result(shlex.split(gate["command"]), project_root)
+        result = command_result(
+            shlex.split(gate["command"]), project_root, env=environment
+        )
     ended_at = utc_now()
     after_state = repository_state(project_root)
     stable = (
@@ -1307,6 +1336,7 @@ def execute_gate(
         "exit_code": result.returncode,
         "status": status,
         "repository_stable": stable,
+        "environment": sorted(environment),
         "stdout": result.stdout,
         "stderr": result.stderr,
         "head": before_state["head"],
@@ -1496,6 +1526,7 @@ def transition_run(
     reason: str | None = None,
     evidence: Sequence[str] = (),
     decision: dict[str, Any] | None = None,
+    expected: tuple[str, int] | None = None,
 ) -> dict[str, Any]:
     reject_sensitive_text(reason, "reason")
     references = list(evidence)
@@ -1504,6 +1535,8 @@ def transition_run(
         ensure_evidence_refs(manifest, references)
         snapshot = repository_state(project_root)
         state = manifest_lifecycle(manifest)
+        if expected is not None and expected != (state.current_state, state.visit):
+            raise EvidenceError("run state changed concurrently; nothing recorded")
         try:
             next_state = advance_lifecycle(state, target)
         except LifecycleError as error:
@@ -1567,7 +1600,13 @@ def resume_run(
             **provenance,
         }
     return transition_run(
-        root, project_root, run_id, target, reason, decision=decision
+        root,
+        project_root,
+        run_id,
+        target,
+        reason,
+        decision=decision,
+        expected=(state.current_state, state.visit),
     )
 
 
@@ -1636,9 +1675,15 @@ def decision_go(root: Path, project_root: Path, run_id: str) -> None:
 
 
 def record_risk_assessment(
-    root: Path, project_root: Path, run_id: str, assessment: dict[str, Any]
+    root: Path,
+    project_root: Path,
+    run_id: str,
+    assessment: dict[str, Any],
+    state: dict[str, Any],
 ) -> None:
-    state = repository_state(project_root)
+    """Record a tier computed for ``state``; refuse if the repository moved."""
+    if repository_state(project_root) != state:
+        raise EvidenceError("the repository changed while the tier was computed")
 
     def record(manifest: dict[str, Any]) -> None:
         require_open_run(manifest)
@@ -1656,7 +1701,9 @@ def record_risk_assessment(
 
 
 def show_command(args: argparse.Namespace) -> None:
-    manifest = load_run(Path(args.root).resolve(), args.run_id)
+    root = Path(args.root).resolve()
+    manifest = load_run(root, args.run_id)
+    verify_ledger(root, args.run_id, manifest)
     print(json.dumps(manifest["lifecycle"], indent=2, sort_keys=True))
 
 
