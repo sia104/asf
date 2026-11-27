@@ -372,6 +372,18 @@ def test_go_cannot_be_asserted_by_an_agent(tmp_path: Path) -> None:
     assert state_of(repo, run_id) == "planning"
 
 
+def test_go_survives_a_usage_suspension(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    asf(repo, "spec", "record", run_id, "specs/feature.md")
+    asf(repo, "run", "transition", run_id, "awaiting-go")
+    go(repo, run_id)
+    asf(repo, "run", "transition", run_id, "waiting-usage", "--reason", "limit")
+    asf(repo, "run", "resume", run_id)
+    asf(repo, "run", "transition", run_id, "planning")
+    assert state_of(repo, run_id) == "planning"
+
+
 def test_spec_change_after_freeze_returns_to_intake(tmp_path: Path) -> None:
     repo = make_repository(tmp_path)
     run_id = create_run(repo, tmp_path)
@@ -828,7 +840,7 @@ def test_weakened_quality_gates_block_preflight_runs_and_gates(tmp_path: Path) -
 
 @pytest.mark.parametrize(
     "mutation",
-    ["drop-workflow-command", "drop-fragment", "change-gate-command"],
+    ["drop-workflow-command", "drop-fragment", "change-gate-command", "conditional-step"],
 )
 def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None:
     repo = make_repository(tmp_path, fast_gates=False)
@@ -840,6 +852,18 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
             text.replace("run: uv run --project .adlc --frozen ruff check .adlc", "run: true"),
             encoding="utf-8",
         )
+        code = "quality-gate-weakened"
+    elif mutation == "conditional-step":
+        workflow = repo / ".github" / "workflows" / "adlc.yml"
+        text = workflow.read_text(encoding="utf-8")
+        workflow.write_text(
+            text.replace(
+                "      - name: Test ADLC\n",
+                "      - name: Test ADLC\n        if: false\n",
+            ),
+            encoding="utf-8",
+        )
+        assert "if: false" in workflow.read_text(encoding="utf-8")
         code = "quality-gate-weakened"
     elif mutation == "drop-fragment":
         pyproject = repo / ".adlc" / "pyproject.toml"
@@ -919,3 +943,69 @@ def test_skill_contracts_preserve_provenance_and_retrospective_boundaries() -> N
     assert "Human approval" in retrospect_skill
     for skill in (PROJECT_ROOT / ".codex/skills").glob("*/SKILL.md"):
         assert "evidence.py" not in skill.read_text(encoding="utf-8")
+
+
+def test_core_root_cannot_be_redirected(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    shutil.copytree(repo / ".adlc", elsewhere)
+    result = asf(repo, "--root", str(elsewhere), "gate", "check", run_id, check=False)
+    assert result.returncode == 2
+    assert "usage: asf" in result.stderr
+
+
+def test_preflight_fails_closed_without_a_base_branch(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    result = command(
+        sys.executable, ".adlc/preflight.py", "--base-branch", "trunk", cwd=repo, check=False
+    )
+    report = json.loads(result.stdout)
+    assert "quality-gate-baseline-unreadable" in {item["code"] for item in report["issues"]}
+    assert result.returncode == 2
+
+
+def test_damaged_ledger_blocks_gate_execution(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    install_fast_quality_gate(repo, "touch gate-side-effect.txt")
+    command("git", "commit", "-am", "Use side-effect gate", cwd=repo)
+    command("git", "push", cwd=repo)
+    run_id = create_run(repo, tmp_path)
+    path = repo / ".adlc" / "evidence" / "runs" / run_id / "manifest.json"
+    edited = json.loads(path.read_text(encoding="utf-8"))
+    edited["project"]["name"] = "tampered"
+    path.write_text(json.dumps(edited), encoding="utf-8")
+
+    result = asf(repo, "gate", "run", run_id, check=False)
+    assert result.returncode == 2
+    assert "does not match the final event" in result.stderr
+    assert not (repo / "gate-side-effect.txt").exists()
+
+
+def test_interrupted_update_is_recovered(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    root = repo / ".adlc"
+    run_dir = root / "evidence" / "runs" / run_id
+
+    # Interrupted after the pending manifest and its event were written.
+    before = evidence.load_manifest(root, run_id)
+    after = json.loads(json.dumps(before))
+    after["revision"] += 1
+    after["verification"]["unverified_acceptance_criteria"].append(
+        {"criterion": "c", "reason": "r"}
+    )
+    evidence.atomic_write_json(run_dir / "manifest.pending.json", after)
+    evidence.append_event(root, run_id, "test.interrupted", before, after)
+    assert asf(repo, "run", "validate", run_id).returncode == 0
+    assert manifest(repo, run_id)["revision"] == after["revision"]
+    assert not (run_dir / "manifest.pending.json").exists()
+
+    # Interrupted before the event was written: the pending update is dropped.
+    stray = manifest(repo, run_id) | {"revision": after["revision"] + 1}
+    evidence.atomic_write_json(run_dir / "manifest.pending.json", stray)
+    asf(repo, "evidence", "unverified", run_id, "next", "--reason", "r")
+    value = manifest(repo, run_id)
+    assert value["revision"] == after["revision"] + 1
+    assert value["verification"]["unverified_acceptance_criteria"][-1]["criterion"] == "next"
+    assert asf(repo, "run", "validate", run_id).returncode == 0

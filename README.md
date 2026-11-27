@@ -94,8 +94,14 @@ Verify with the commands in [ADLC verification](#adlc-verification) and
 * **Risk tier (§7)** is computed from changed paths (committed and uncommitted), labels (which can only raise it) and target (high-risk target branches, public-repository first publish). High-risk paths are configured in [`.asf/WORKFLOW.md`](.asf/WORKFLOW.md) (TOML front matter). The bundled default is in `.adlc/defaults/WORKFLOW.md`. Patterns are the union of a non-removable floor, the base-branch config and the working-tree config, so a change cannot lower its own tier.
 * **Hermetic tests.** Every test runs with an isolated `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM=1`, no inherited `GIT_*` variables, no hooks, no signing and an unusual default branch, so host Git configuration cannot change results.
 
-Human decisions remain procedural on this Mac (an agent that allocates its own
-pseudo-terminal could answer the challenge); sandboxing arrives in step 3.
+### Known limitations of step 1
+
+These are accepted by the specification for interactive runs on the Mac (§6.2 and §9: tampering "can't be prevented interactively" and is made detectable by `asf audit`):
+
+* **Human decisions are procedural.** An agent that allocates its own pseudo-terminal could answer the `/dev/tty` challenge. Sandboxed runs (step 3) and `asf audit` (step 4) close this.
+* **The core runs from the project's working tree.** `asf` executes `.adlc/asf_cli.py` from the checkout, so a change to the core can change its own checks. Such a change is always high risk (`.adlc/**` is in the non-removable floor). Making the core read-only to builders is step 3, and verifying attestations is step 4.
+* **Labels come from the caller** and can only raise the tier. `asf land` (step 2) reads the authoritative pull-request labels.
+* **Regression edges** (for example `landing → building`) need only a reason. They can never produce a pass.
 
 ---
 

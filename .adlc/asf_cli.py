@@ -24,6 +24,7 @@ from risk import RiskError, compute_tier
 EXIT_ERROR = 2
 EXIT_FAILED = 1
 EXIT_NOT_IMPLEMENTED = 3
+CORE_DIRECTORY = ".adlc"
 
 NOT_IMPLEMENTED: dict[tuple[str, ...], int] = {
     ("review", "record"): 2,
@@ -154,11 +155,12 @@ def _stub(subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="asf", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="asf", description=__doc__, allow_abbrev=False
+    )
     parser.add_argument(
         "--project-root", help="project root (default: Git top level of the cwd)"
     )
-    parser.add_argument("--root", default=".adlc", help="ASF core and evidence root")
     commands = parser.add_subparsers(dest="command", required=True)
 
     run = commands.add_parser("run", help="create and move runs")
@@ -313,7 +315,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    os.chdir(project_root_for(args.project_root))
+    project_root = project_root_for(args.project_root)
+    os.chdir(project_root)
+    # The core, its gate baseline and the evidence store are always the
+    # project's own .adlc directory; there is no override.
+    args.root = str(project_root / CORE_DIRECTORY)
     try:
         result: int = args.handler(args)
     except EvidenceError as error:

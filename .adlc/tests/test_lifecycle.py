@@ -191,3 +191,15 @@ def test_round_trip_and_replay_validation() -> None:
 def test_resume_never_skips_ahead() -> None:
     suspended = advance_lifecycle(reach("awaiting-go"), ESCALATED)
     assert suspended.next_permitted_states == ("awaiting-go", WAITING_USAGE, ABANDONED)
+
+
+def test_suspension_preserves_the_visit_and_fresh_entry_starts_a_new_one() -> None:
+    awaiting = reach("awaiting-go")
+    after_pause = walk(
+        "awaiting-go", WAITING_USAGE, "awaiting-go", ESCALATED, "awaiting-go"
+    )
+    assert after_pause.visit == awaiting.visit
+    re_entered = walk("awaiting-go", "intake", "awaiting-go")
+    assert re_entered.visit != awaiting.visit
+    nested = walk("awaiting-go", ESCALATED, WAITING_USAGE, ESCALATED)
+    assert nested.visit == walk("awaiting-go", ESCALATED).visit

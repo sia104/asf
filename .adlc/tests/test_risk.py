@@ -260,3 +260,38 @@ def test_missing_configuration_or_base_is_an_error(tmp_path: Path) -> None:
         compute_tier(repo, "master", "private")
     with pytest.raises(RiskError, match="does not exist"):
         compute_tier(repo, "trunk", "private")
+
+
+def test_uncommitted_revert_cannot_hide_a_committed_change(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, DEFAULT_TEXT)
+    (repo / "auth.py").write_text("token = 1\n", encoding="utf-8")
+    command("git", "add", "auth.py", cwd=repo)
+    command("git", "commit", "-m", "auth", cwd=repo)
+    (repo / "auth.py").unlink()  # the working tree now matches the base again
+    assessment, _ = compute_tier(repo, "master", "private")
+    assert assessment.tier == HIGH
+    assert "auth.py" in assessment.changed_paths
+
+
+def test_public_first_publish_asks_the_real_remote(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, DEFAULT_TEXT)
+    (repo / "notes.md").write_text("x\n", encoding="utf-8")
+    assessment, _ = compute_tier(repo, "master", "public")
+    assert assessment.tier == HIGH  # no origin at all
+
+    remote = tmp_path / "origin.git"
+    command("git", "init", "--bare", "-b", "master", str(remote), cwd=tmp_path)
+    command("git", "remote", "add", "origin", str(remote), cwd=repo)
+    assessment, _ = compute_tier(repo, "master", "public")
+    assert assessment.tier == HIGH  # origin exists but base is unpublished
+
+    command("git", "push", "origin", "master", cwd=repo)
+    assessment, inputs = compute_tier(repo, "master", "public")
+    assert assessment.tier == LOW
+    assert inputs["target"]["base_published"] is True
+
+    fresh = tmp_path / "new-public.git"
+    command("git", "init", "--bare", "-b", "master", str(fresh), cwd=tmp_path)
+    command("git", "remote", "set-url", "origin", str(fresh), cwd=repo)
+    assessment, _ = compute_tier(repo, "master", "public")
+    assert assessment.tier == HIGH  # a stale tracking ref does not count

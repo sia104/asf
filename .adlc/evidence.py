@@ -625,6 +625,49 @@ def load_manifest(root: Path, run_id: str) -> dict[str, Any]:
     return manifest
 
 
+def pending_manifest_path(root: Path, run_id: str) -> Path:
+    return run_directory(root, run_id) / "manifest.pending.json"
+
+
+def recover_interrupted_update(root: Path, run_id: str) -> None:
+    """Finish or discard an update interrupted between its writes.
+
+    An update writes the pending manifest, then its event, then replaces the
+    manifest. If the event exists and matches the pending manifest, the update
+    is rolled forward; otherwise the pending manifest is discarded. Must be
+    called with the manifest lock held.
+    """
+    pending = pending_manifest_path(root, run_id)
+    if not pending.is_file():
+        return
+    current = load_json(manifest_path(root, run_id))
+    try:
+        proposed = load_json(pending)
+    except EvidenceError:
+        pending.unlink()
+        return
+    revision = current.get("revision")
+    if not isinstance(revision, int):
+        pending.unlink()
+        return
+    following = event_path(root, run_id, revision + 1)
+    if (
+        following.is_file()
+        and proposed.get("revision") == revision + 1
+        and load_json(following).get("manifest_sha256") == json_sha256(proposed)
+    ):
+        os.replace(pending, manifest_path(root, run_id))
+    else:
+        pending.unlink()
+
+
+def load_run(root: Path, run_id: str) -> dict[str, Any]:
+    """Load a run for reading, completing any interrupted update first."""
+    with manifest_lock(root, run_id):
+        recover_interrupted_update(root, run_id)
+        return load_manifest(root, run_id)
+
+
 def validate_artifacts(root: Path, run_id: str, manifest: dict[str, Any]) -> None:
     directory = run_directory(root, run_id)
     for artifact in manifest["artifacts"]:
@@ -677,6 +720,7 @@ def update_manifest(
 ) -> dict[str, Any]:
     path = manifest_path(root, run_id)
     with manifest_lock(root, run_id):
+        recover_interrupted_update(root, run_id)
         manifest = load_manifest(root, run_id)
         verify_ledger(root, run_id, manifest)
         before = copy.deepcopy(manifest)
@@ -687,8 +731,10 @@ def update_manifest(
         manifest["revision"] = revision + 1
         manifest["updated_at"] = utc_now()
         validate_manifest(manifest, run_id)
+        pending = pending_manifest_path(root, run_id)
+        atomic_write_json(pending, manifest)
         append_event(root, run_id, event_type, before, manifest)
-        atomic_write_json(path, manifest)
+        os.replace(pending, path)
         return manifest
 
 
@@ -929,7 +975,7 @@ def attach_command(args: argparse.Namespace) -> None:
 
 def derived_command(args: argparse.Namespace) -> None:
     root = Path(args.root).resolve()
-    manifest = load_manifest(root, args.run_id)
+    manifest = load_run(root, args.run_id)
     ensure_evidence_refs(manifest, args.support)
     if not args.support:
         raise EvidenceError("derived evidence requires raw supporting evidence")
@@ -995,7 +1041,7 @@ def validate_reference_uri(uri: str) -> None:
 
 def reference_command(args: argparse.Namespace) -> None:
     root = Path(args.root).resolve()
-    existing_manifest = load_manifest(root, args.run_id)
+    existing_manifest = load_run(root, args.run_id)
     validate_reference_uri(args.uri)
     reject_sensitive_text(args.description, "reference description")
     for existing in existing_manifest["artifacts"]:
@@ -1054,7 +1100,7 @@ def identify_command(args: argparse.Namespace) -> None:
         "created_at": utc_now(),
     }
     identity = repository_identity(artifact)
-    manifest = load_manifest(root, args.run_id)
+    manifest = load_run(root, args.run_id)
     for existing in manifest["artifacts"]:
         if (
             existing["type"] == "repository"
@@ -1286,8 +1332,9 @@ def execute_gate(
 
 def gate_run(root: Path, project_root: Path, run_id: str, names: Sequence[str]) -> bool:
     """Execute required gates; return True only if every selected gate passed."""
-    manifest = load_manifest(root, run_id)
+    manifest = load_run(root, run_id)
     require_open_run(manifest)
+    verify_ledger(root, run_id, manifest)
     quality_gate_blockers(root, project_root, manifest["git"]["base_branch"])
     all_passed = True
     for gate in select_gates(root, names):
@@ -1298,7 +1345,7 @@ def gate_run(root: Path, project_root: Path, run_id: str, names: Sequence[str]) 
 
 
 def gate_check(root: Path, project_root: Path, run_id: str) -> None:
-    manifest = load_manifest(root, run_id)
+    manifest = load_run(root, run_id)
     ensure_required_gates_current(manifest, root, project_root)
 
 
@@ -1463,7 +1510,7 @@ def transition_run(
 def resume_run(
     root: Path, project_root: Path, run_id: str, reason: str | None
 ) -> dict[str, Any]:
-    manifest = load_manifest(root, run_id)
+    manifest = load_run(root, run_id)
     state = manifest_lifecycle(manifest)
     target = state.resume_target
     if target is None:
@@ -1521,7 +1568,7 @@ def spec_record(root: Path, project_root: Path, run_id: str, path_value: str) ->
 
 
 def decision_go(root: Path, project_root: Path, run_id: str) -> None:
-    manifest = load_manifest(root, run_id)
+    manifest = load_run(root, run_id)
     state = manifest_lifecycle(manifest)
     if state.current_state != "awaiting-go":
         raise EvidenceError("a go decision can only be given in awaiting-go")
@@ -1579,13 +1626,13 @@ def record_risk_assessment(
 
 
 def show_command(args: argparse.Namespace) -> None:
-    manifest = load_manifest(Path(args.root).resolve(), args.run_id)
+    manifest = load_run(Path(args.root).resolve(), args.run_id)
     print(json.dumps(manifest["lifecycle"], indent=2, sort_keys=True))
 
 
 def validate_command(args: argparse.Namespace) -> None:
     root = Path(args.root).resolve()
-    manifest = load_manifest(root, args.run_id)
+    manifest = load_run(root, args.run_id)
     verify_ledger(root, args.run_id, manifest)
     print(f"valid run: {args.run_id}")
 
@@ -1650,7 +1697,7 @@ def supporting_evidence(root: Path, references: list[str]) -> list[dict[str, Any
         if ":" not in reference:
             raise EvidenceError("support must use RUN_ID:RELATIVE_PATH")
         run_id, relative = reference.split(":", 1)
-        manifest = load_manifest(root, run_id)
+        manifest = load_run(root, run_id)
         matching = [
             artifact
             for artifact in manifest["artifacts"]
@@ -1676,7 +1723,7 @@ def lesson_create_command(args: argparse.Namespace) -> None:
     reject_sensitive_text(args.why, "lesson rationale")
     for reference in args.support:
         run_id = reference.split(":", 1)[0]
-        state = manifest_lifecycle(load_manifest(root, run_id))
+        state = manifest_lifecycle(load_run(root, run_id))
         if state.current_state not in LESSON_SOURCE_STATES:
             raise EvidenceError(
                 "candidate lessons require evidence from runs in learning, closed "

@@ -85,8 +85,33 @@ class LifecycleState:
 
     @property
     def visit(self) -> int:
-        """Identify the current visit to the current state."""
-        return len(self.history)
+        """Identify the current visit to the current state.
+
+        A visit starts when the state is entered by a pipeline, failure or
+        suspension edge. Resuming from waiting-usage or escalated continues the
+        visit that was suspended, so decisions given before a suspension stay
+        valid after it.
+        """
+        path = (*self.history, self.current_state)
+        replay = new_lifecycle(self.active_run_id)
+        entry = 0
+        suspended_entries: list[int] = []
+        for index, target in enumerate(path[1:], start=1):
+            resuming = (
+                replay.current_state in SUSPENDED_STATES
+                and target == replay.resume_target
+            )
+            if resuming:
+                entry = suspended_entries.pop()
+            elif target in SUSPENDED_STATES:
+                suspended_entries.append(entry)
+                entry = index
+            else:
+                if target == ABANDONED:
+                    suspended_entries.clear()
+                entry = index
+            replay = apply_transition(replay, target)
+        return entry
 
     def as_dict(self) -> dict[str, Any]:
         return {

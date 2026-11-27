@@ -187,13 +187,16 @@ def baseline_weakening(
 
 
 def base_refs_for(project_root: Path, base_branch: str) -> list[str]:
-    refs = [f"refs/heads/{base_branch}"]
-    if command_output(
-        project_root, "git", "rev-parse", "--verify", "--quiet",
-        f"refs/remotes/origin/{base_branch}",
-    ):
-        refs.append(f"refs/remotes/origin/{base_branch}")
-    return refs
+    return [
+        ref
+        for ref in (f"refs/heads/{base_branch}", f"refs/remotes/origin/{base_branch}")
+        if command_succeeds(
+            project_root, "git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"
+        )
+    ]
+
+
+CONDITIONAL_EXECUTION = re.compile(r"^\s*(?:-\s*)?(?:if|continue-on-error)\s*:", re.M)
 
 
 def quality_gate_issues(
@@ -213,7 +216,16 @@ def quality_gate_issues(
         relative_baseline = baseline_path.relative_to(project_root).as_posix()
     except ValueError:
         relative_baseline = ""
-    for ref in base_refs_for(project_root, base_branch) if relative_baseline else []:
+    refs = base_refs_for(project_root, base_branch) if relative_baseline else []
+    if not refs:
+        problems.append(
+            issue(
+                "quality-gate-baseline-unreadable",
+                f"Quality gates cannot be compared: base branch {base_branch!r} "
+                "has no commit or the baseline is outside the project",
+            )
+        )
+    for ref in refs:
         if not command_succeeds(
             project_root, "git", "cat-file", "-e", f"{ref}:{relative_baseline}"
         ):
@@ -243,6 +255,15 @@ def quality_gate_issues(
             )
     workflow = project_root / baseline.get("workflow", "")
     workflow_text = workflow.read_text(encoding="utf-8") if workflow.is_file() else ""
+    if CONDITIONAL_EXECUTION.search(workflow_text):
+        problems.append(
+            issue(
+                "quality-gate-weakened",
+                f"{baseline.get('workflow')} uses `if:` or `continue-on-error:`; "
+                "required commands must run unconditionally and fail the job",
+                human_approval=True,
+            )
+        )
     workflow_commands = workflow_run_commands(workflow_text)
     normalized_workflow_commands = {normalize_command(command) for command in workflow_commands}
     for command in baseline.get("required_commands", []):

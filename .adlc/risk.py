@@ -257,13 +257,37 @@ def changed_paths(project_root: Path, refs: Sequence[str]) -> tuple[str, ...]:
     paths: set[str] = set()
     for ref in refs:
         merge_base = _git_ok(project_root, "merge-base", ref, "HEAD").strip()
-        diff = _git_ok(
-            project_root, "diff", "--name-only", "--no-renames", "-z", merge_base, "--"
-        )
-        paths.update(filter(None, diff.split("\0")))
+        # Committed, staged and unstaged changes are collected separately, so
+        # an uncommitted edit cannot hide a committed change (or vice versa).
+        for arguments in (
+            (merge_base, "HEAD"),
+            ("--cached", merge_base),
+            (merge_base,),
+        ):
+            diff = _git_ok(
+                project_root, "diff", "--name-only", "--no-renames", "-z", *arguments, "--"
+            )
+            paths.update(filter(None, diff.split("\0")))
+    unstaged = _git_ok(project_root, "diff", "--name-only", "--no-renames", "-z", "--")
+    paths.update(filter(None, unstaged.split("\0")))
     untracked = _git_ok(project_root, "ls-files", "--others", "--exclude-standard", "-z")
     paths.update(filter(None, untracked.split("\0")))
     return tuple(sorted(paths))
+
+
+def base_published_on_origin(project_root: Path, base_branch: str) -> bool:
+    """Ask the real remote (not a cached tracking ref) whether base exists."""
+    if _git(project_root, "remote", "get-url", "origin").returncode != 0:
+        return False
+    result = _git(
+        project_root, "ls-remote", "--exit-code", "--heads", "origin", base_branch
+    )
+    if result.returncode == 0:
+        return True
+    if result.returncode == 2:
+        return False
+    detail = (result.stderr or result.stdout).strip() or "failed"
+    raise RiskError(f"cannot determine whether origin has {base_branch!r}: {detail}")
 
 
 def _workflow_at_ref(project_root: Path, ref: str) -> RiskConfig | None:
@@ -306,7 +330,11 @@ def compute_tier(
     target = Target(
         base_branch,
         repository_visibility,
-        base_published=f"refs/remotes/origin/{base_branch}" in refs,
+        base_published=(
+            base_published_on_origin(project_root, base_branch)
+            if repository_visibility == "public"
+            else f"refs/remotes/origin/{base_branch}" in refs
+        ),
     )
     assessment = assess(
         changed_paths(project_root, refs),
@@ -320,6 +348,10 @@ def compute_tier(
         },
         "labels": sorted(
             {item.strip().casefold() for item in label_values if item.strip()}
+        ),
+        "labels_source": (
+            "caller; labels can only raise the tier. Authoritative pull-request "
+            "labels are read by asf land (step 2)"
         ),
         "target": {
             "base_branch": target.base_branch,

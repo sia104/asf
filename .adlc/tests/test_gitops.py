@@ -102,10 +102,13 @@ def test_git_environment_is_hermetic(hermetic_git: Path) -> None:
     assert identity.returncode != 0
 
 
-def test_evidence_is_local_only() -> None:
-    ignored = command(
-        "git", "check-ignore", ".adlc/evidence/example.json", cwd=PROJECT_ROOT
-    )
+def test_evidence_is_local_only(tmp_path: Path) -> None:
+    # A fresh repository: a developer's .git/info/exclude cannot mask the rule.
+    repo = tmp_path / "locality"
+    repo.mkdir()
+    command("git", "init", "-b", "master", cwd=repo)
+    shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
+    ignored = command("git", "check-ignore", ".adlc/evidence/example.json", cwd=repo)
     tracked = command("git", "ls-files", ".adlc/evidence", cwd=PROJECT_ROOT)
 
     assert ignored.stdout.strip() == ".adlc/evidence/example.json"
