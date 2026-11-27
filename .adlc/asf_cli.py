@@ -348,6 +348,12 @@ REDIRECTING_GIT_VARIABLES = (
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     raw = list(sys.argv[1:] if argv is None else argv)
+    positional = list(raw)
+    while positional and positional[0].startswith("--project-root"):
+        del positional[: 1 if "=" in positional[0] else 2]
+    for command in NOT_IMPLEMENTED:
+        if tuple(positional[: len(command)]) == command:
+            return not_implemented(command)(argparse.Namespace())
     if sum(1 for item in raw if item.split("=", 1)[0] == "--project-root") > 1:
         print("error: --project-root may be given only once", file=sys.stderr)
         return EXIT_ERROR

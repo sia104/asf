@@ -21,6 +21,7 @@ from risk import (  # noqa: E402
     compile_pattern,
     compute_tier,
     parse_workflow,
+    redact,
 )
 
 DEFAULT_TEXT = (PROJECT_ROOT / DEFAULT_WORKFLOW).read_text(encoding="utf-8")
@@ -61,6 +62,9 @@ def command(*args: str, cwd: Path) -> str:
         (".github/workflows/ci.yml", "ci"),
         (".github/CODEOWNERS", "ci"),
         (".gitlab-ci.yml", "ci"),
+        ("azure-pipelines.yml", "ci"),
+        ("bitbucket-pipelines.yml", "ci"),
+        (".travis.yml", "ci"),
         (".asf/WORKFLOW.md", "asf-config"),
         (".asf/gates.toml", "asf-config"),
         (".adlc/evidence.py", "factory-code"),
@@ -385,3 +389,21 @@ def test_every_push_destination_must_have_the_base(tmp_path: Path) -> None:
     )
     (repo / "README.md").write_text("docs\n", encoding="utf-8")
     assert compute_tier(repo, "master", "public")[0].tier == HIGH
+
+
+def test_unverified_origin_first_publish_is_high_even_when_private(
+    tmp_path: Path,
+) -> None:
+    repo = make_repo(tmp_path, DEFAULT_TEXT)
+    (repo / "README.md").write_text("docs\n", encoding="utf-8")
+    assert compute_tier(repo, "master", "private")[0].tier == LOW  # no origin yet
+    empty = tmp_path / "maybe-public.git"
+    command("git", "init", "--bare", "-b", "master", str(empty), cwd=tmp_path)
+    command("git", "remote", "add", "origin", str(empty), cwd=repo)
+    assert compute_tier(repo, "master", "private")[0].tier == HIGH
+
+
+def test_credentials_are_redacted_from_diagnostics() -> None:
+    text = "fatal: https://user:ghp_secret@github.com/o/r.git not found"
+    assert redact(text) == "fatal: https://***@github.com/o/r.git not found"
+    assert redact("git@github.com:o/r.git") == "git@github.com:o/r.git"

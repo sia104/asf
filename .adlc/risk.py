@@ -63,6 +63,9 @@ class Target:
     base_branch: str
     repository_visibility: str
     base_published: bool
+    # An existing origin whose visibility asf cannot verify; configured
+    # visibility is part of the candidate change and is not trusted for it.
+    origin_configured: bool = False
 
 
 @dataclass(frozen=True)
@@ -77,6 +80,14 @@ class Assessment:
             "reasons": [dict(item) for item in self.reasons],
             "changed_paths": list(self.changed_paths),
         }
+
+
+CREDENTIALS_IN_URL = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/@\s]+@")
+
+
+def redact(text: str) -> str:
+    """Remove user information (tokens, passwords) from URLs in ``text``."""
+    return CREDENTIALS_IN_URL.sub(r"\1***@", text)
 
 
 def _segment_regex(segment: str) -> str:
@@ -210,7 +221,9 @@ def assess(
                 {"kind": "target", "target": target.base_branch, "pattern": pattern}
             )
             break
-    if target.repository_visibility == "public" and not target.base_published:
+    if not target.base_published and (
+        target.repository_visibility == "public" or target.origin_configured
+    ):
         reasons.append({"kind": "target", "target": "public-repository-first-publish"})
     return Assessment(HIGH if reasons else LOW, tuple(reasons), paths)
 
@@ -338,9 +351,10 @@ def base_published_on_origin(project_root: Path, base_branch: str) -> bool:
     for destination in destinations:
         result = _git(project_root, "ls-remote", "--heads", destination, wanted)
         if result.returncode != 0:
-            detail = (result.stderr or result.stdout).strip() or "failed"
+            detail = redact((result.stderr or result.stdout).strip() or "failed")
             raise RiskError(
-                f"cannot determine whether {destination} has {base_branch!r}: {detail}"
+                f"cannot determine whether {redact(destination)} has "
+                f"{base_branch!r}: {detail}"
             )
         names = {line.split("\t", 1)[-1] for line in result.stdout.splitlines()}
         if wanted not in names:
@@ -385,14 +399,14 @@ def compute_tier(
     """Compute the tier for the working tree of ``project_root``."""
     label_values = tuple(labels)
     refs = base_refs(project_root, base_branch)
+    origin_configured = (
+        _git(project_root, "remote", "get-url", "origin").returncode == 0
+    )
     target = Target(
         base_branch,
         repository_visibility,
-        base_published=(
-            base_published_on_origin(project_root, base_branch)
-            if repository_visibility == "public"
-            else f"refs/remotes/origin/{base_branch}" in refs
-        ),
+        base_published=base_published_on_origin(project_root, base_branch),
+        origin_configured=origin_configured,
     )
     assessment = assess(
         changed_paths(project_root, refs),

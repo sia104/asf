@@ -857,13 +857,14 @@ def create_run(args: argparse.Namespace) -> None:
         raise EvidenceError(f"run already exists: {run_id}")
     try:
         config = load_config(root)
-        if config.repository_visibility == "public" and not public_base_published(
-            project_root, config.base_branch
-        ):
+        origin = run_command("git", "remote", "get-url", "origin", cwd=project_root)
+        if (
+            config.repository_visibility == "public" or origin is not None
+        ) and not public_base_published(project_root, config.base_branch):
             raise EvidenceError(
-                "first publication of a public repository is high risk and is not "
-                "done by `asf run new`; publish the base branch explicitly, or set "
-                "repository_visibility to private"
+                "first publication of the base branch is high risk and is not done "
+                "by `asf run new` (a public repository, or an existing origin whose "
+                "visibility cannot be verified); publish the base branch explicitly"
             )
         bootstrap_project(project_root, config)
     except (ConfigError, GitOpsError) as error:
@@ -1506,7 +1507,7 @@ def enforce_transition(
             if (
                 not branch
                 or branch == manifest["git"].get("base_branch")
-                or branch != manifest["git"].get("branch")
+                or branch != manifest["git"].get("feature_branch")
             ):
                 raise EvidenceError(
                     "reviewing requires the feature branch the run is building on"
@@ -1517,6 +1518,11 @@ def enforce_transition(
         branch = current_branch(project_root)
         if not branch or branch == manifest["git"].get("base_branch"):
             raise EvidenceError("building requires a feature branch")
+        recorded = manifest["git"].get("feature_branch")
+        if recorded and branch != recorded:
+            raise EvidenceError(
+                f"this run builds on {recorded!r}; switch back to it to continue"
+            )
 
 
 def apply_transition_record(
@@ -1542,8 +1548,9 @@ def apply_transition_record(
             "recorded_at": now,
         }
     )
-    if target == "building":
-        manifest["git"]["branch"] = current_branch(project_root)
+    if target == "building" and not manifest["git"].get("feature_branch"):
+        # The first entry into building fixes the run's feature branch.
+        manifest["git"]["feature_branch"] = current_branch(project_root)
     if target in TERMINAL_STATES:
         manifest["ended_at"] = now
     if target == "learning":

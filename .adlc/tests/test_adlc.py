@@ -568,6 +568,9 @@ def test_lessons_require_a_finished_run_and_human_status(tmp_path: Path) -> None
         (("holdout", "seal", "run"), 3),
         (("audit",), 4),
         (("eval",), 7),
+        (("audit", "--run-id", "R"), 4),
+        (("land", "--merge"), 2),
+        (("--project-root", ".", "eval", "--all"), 7),
     ],
 )
 def test_later_step_commands_exit_non_zero(
@@ -786,7 +789,9 @@ def test_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
     command("git", "switch", "-c", "feature/guard", cwd=repo)
     # Entering building records the feature branch; mirror that here.
     evidence.update_manifest(
-        root, run_id, lambda value: value["git"].__setitem__("branch", "feature/guard")
+        root,
+        run_id,
+        lambda value: value["git"].__setitem__("feature_branch", "feature/guard"),
     )
     with pytest.raises(evidence.EvidenceError, match="has not run"):
         enforce()
@@ -1493,7 +1498,7 @@ def seed_building_run(repo: Path, run_id: str) -> None:
                 }
             )
         value["lifecycle"] = state.as_dict()
-        value["git"]["branch"] = "feature/review"
+        value["git"]["feature_branch"] = "feature/review"
 
     evidence.update_manifest(repo / ".adlc", run_id, to_building)
 
@@ -1553,7 +1558,7 @@ def test_run_new_refuses_first_public_publication(tmp_path: Path) -> None:
         check=False,
     )
     assert result.returncode == 2
-    assert "first publication of a public repository" in result.stderr
+    assert "first publication of the base branch" in result.stderr
     assert not (repo / ".git").exists()
 
 
@@ -1621,3 +1626,56 @@ def test_run_creation_is_published_atomically(tmp_path: Path) -> None:
     )
     assert again.returncode == 2
     assert "already exists" in again.stderr
+
+
+def test_resume_cannot_move_a_build_to_another_feature_branch(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    command("git", "switch", "-c", "feature/review", cwd=repo)
+    seed_building_run(repo, run_id)
+    asf(repo, "run", "transition", run_id, "waiting-usage", "--reason", "limit")
+    command("git", "switch", "-c", "feature/other", cwd=repo)
+    moved = asf(repo, "run", "resume", run_id, check=False)
+    assert moved.returncode == 2
+    assert "builds on 'feature/review'" in moved.stderr
+    command("git", "switch", "feature/review", cwd=repo)
+    asf(repo, "run", "resume", run_id)
+    assert manifest(repo, run_id)["git"]["feature_branch"] == "feature/review"
+
+
+def test_run_new_refuses_first_publication_to_an_unverified_origin(
+    tmp_path: Path,
+) -> None:
+    repo = make_repository(tmp_path)
+    (repo / ".adlc" / "config.json").write_text(
+        json.dumps({"base_branch": "master", "repository_visibility": "private"}),
+        encoding="utf-8",
+    )
+    command("git", "commit", "-am", "private", cwd=repo)
+    empty = tmp_path / "empty.git"
+    command("git", "init", "--bare", "-b", "master", str(empty), cwd=tmp_path)
+    command("git", "remote", "set-url", "origin", str(empty), cwd=repo)
+    request = tmp_path / "request.txt"
+    request.write_text("Build it.\n", encoding="utf-8")
+    result = asf(repo, "run", "new", "--request-file", str(request), check=False)
+    assert result.returncode == 2
+    assert "first publication of the base branch" in result.stderr
+    assert command("git", "ls-remote", "--heads", str(empty), cwd=repo).stdout == ""
+
+
+def test_tool_config_files_are_judged_by_content_and_base(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path, fast_gates=False)
+    fixture = repo / ".adlc" / "tests" / "fixtures" / "sample"
+    fixture.mkdir(parents=True)
+    (fixture / "pyproject.toml").write_text(
+        '[project]\nname = "sample"\n', encoding="utf-8"
+    )
+    approved = repo / ".adlc" / "tests" / "fixtures" / "pytest.ini"
+    approved.write_text("[pytest]\n", encoding="utf-8")
+    command("git", "add", ".", cwd=repo)
+    command("git", "commit", "-m", "fixtures approved on base", cwd=repo)
+    command("git", "push", cwd=repo)
+    command("git", "switch", "-c", "feature/fixtures", cwd=repo)
+    result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+    codes = {item["code"] for item in json.loads(result.stdout)["issues"]}
+    assert "quality-gate-configuration-changed" not in codes

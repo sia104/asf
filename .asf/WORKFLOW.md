@@ -38,7 +38,21 @@ infra-deploy = [
   "vercel.json",
   "netlify.toml",
 ]
-ci = [".github/**", ".gitlab-ci.yml", ".circleci/**", "Jenkinsfile", ".buildkite/**"]
+ci = [
+  ".github/**",
+  ".gitlab-ci.yml",
+  ".circleci/**",
+  "Jenkinsfile",
+  ".buildkite/**",
+  "azure-pipelines.yml",
+  ".azure-pipelines/**",
+  "bitbucket-pipelines.yml",
+  ".travis.yml",
+  "appveyor.yml",
+  ".drone.yml",
+  "cloudbuild.y*ml",
+  "buildspec.y*ml",
+]
 asf-config = [".asf/**"]
 factory-code = [
   ".adlc/**",

@@ -151,6 +151,20 @@ SHADOWING_CONFIGS = (
     "ruff.toml",
     ".ruff.toml",
 )
+# Files tools resolve for configuration, and the text that makes each one a
+# tool configuration (an empty tuple means the file always is one).
+SHADOW_MARKERS: dict[str, tuple[str, ...]] = {
+    "pytest.ini": (),
+    ".pytest.ini": (),
+    "mypy.ini": (),
+    ".mypy.ini": (),
+    "ruff.toml": (),
+    ".ruff.toml": (),
+    "tox.ini": ("[pytest]",),
+    "setup.cfg": ("[tool:pytest]", "[mypy"),
+    "pyproject.toml": ("[tool.pytest", "[tool.mypy", "[tool.ruff"),
+    "conftest.py": ("addopts", "pytest_collection_modifyitems", "collect_ignore"),
+}
 COLLECT_ONLY = re.compile(r"--collect-only|(?<![\w-])--co(?![\w-])")
 
 
@@ -179,9 +193,17 @@ def shadowing_configs(protected: Path) -> list[Path]:
             part.endswith("_cache") for part in parts
         ):
             continue
-        if path.name in SHADOWING_CONFIGS or (
-            path.name == "pyproject.toml" and path != protected
-        ):
+        if path == protected or not path.is_file():
+            continue
+        marker = SHADOW_MARKERS.get(path.name)
+        if marker is None:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            found.append(path)
+            continue
+        if not marker or any(item in text for item in marker):
             found.append(path)
     return found
 
@@ -455,6 +477,13 @@ def quality_gate_issues(
         target = project_root / relative
         text = target.read_text(encoding="utf-8") if target.is_file() else ""
         for shadow in shadowing_configs(target):
+            shadow_relative = shadow.relative_to(project_root).as_posix()
+            if refs and all(
+                command_output(project_root, "git", "show", f"{ref}:{shadow_relative}")
+                == shadow.read_text(encoding="utf-8").strip()
+                for ref in refs
+            ):
+                continue  # already approved on the base branch
             problems.append(
                 issue(
                     "quality-gate-configuration-changed",
