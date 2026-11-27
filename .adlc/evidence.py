@@ -488,9 +488,11 @@ def append_event(
     event_type: str,
     before: dict[str, Any] | None,
     after: dict[str, Any],
+    directory: Path | None = None,
 ) -> None:
     revision = after["revision"]
-    previous = event_path(root, run_id, revision - 1)
+    events = (directory or run_directory(root, run_id)) / "events"
+    previous = events / f"event-{revision - 1:04d}.json"
     event = {
         "schema_version": EVENT_SCHEMA_VERSION,
         "run_id": run_id,
@@ -501,7 +503,7 @@ def append_event(
         "manifest_sha256": json_sha256(after),
         "changes": changed_fields(before or {}, after),
     }
-    write_json_new(event_path(root, run_id, revision), event, readonly=True)
+    write_json_new(events / f"event-{revision:04d}.json", event, readonly=True)
 
 
 def validate_timestamp(value: object, label: str, *, nullable: bool = False) -> None:
@@ -871,6 +873,10 @@ def create_run(args: argparse.Namespace) -> None:
     preflight = run_preflight(project_root, root, base_branch)
     quality_gate_blockers(root, project_root, base_branch)
 
+    # Build the run in a staging directory and publish it with one rename, so
+    # an interrupted creation never leaves a half-written run behind.
+    final_directory = directory
+    directory = directory.parent / f".staging-{run_id}-{secrets.token_hex(4)}"
     for category in RAW_CATEGORIES:
         (directory / "raw" / category).mkdir(parents=True, exist_ok=False)
     (directory / "events").mkdir()
@@ -954,7 +960,10 @@ def create_run(args: argparse.Namespace) -> None:
     }
     validate_manifest(manifest, run_id)
     write_json_new(directory / "manifest.json", manifest)
-    append_event(root, run_id, "run.created", None, manifest)
+    append_event(root, run_id, "run.created", None, manifest, directory=directory)
+    if final_directory.exists():
+        raise EvidenceError(f"run already exists: {run_id}")
+    os.rename(directory, final_directory)
     print(run_id)
 
 
@@ -1493,6 +1502,15 @@ def enforce_transition(
                     "the human go was given for a different specification"
                 )
         if current == "building" and target == "reviewing":
+            branch = current_branch(project_root)
+            if (
+                not branch
+                or branch == manifest["git"].get("base_branch")
+                or branch != manifest["git"].get("branch")
+            ):
+                raise EvidenceError(
+                    "reviewing requires the feature branch the run is building on"
+                )
             ensure_evidence_local(project_root)
             ensure_required_gates_current(manifest, root, project_root)
     if target == "building":

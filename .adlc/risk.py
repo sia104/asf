@@ -323,29 +323,28 @@ def base_published_on_origin(project_root: Path, base_branch: str) -> bool:
     the base branch; a push URL pointing at an empty repository is a first
     publication.
     """
-    fetch_url = _git(project_root, "remote", "get-url", "origin")
-    if fetch_url.returncode != 0:
+    fetch_urls = _git(project_root, "remote", "get-url", "--all", "origin")
+    if fetch_urls.returncode != 0:
         return False
-    push_url = _git(project_root, "remote", "get-url", "--push", "origin")
+    push_urls = _git(project_root, "remote", "get-url", "--push", "--all", "origin")
     destinations = dict.fromkeys(
-        item.stdout.strip() for item in (fetch_url, push_url) if item.returncode == 0
+        line.strip()
+        for item in (fetch_urls, push_urls)
+        if item.returncode == 0
+        for line in item.stdout.splitlines()
+        if line.strip()
     )
+    wanted = f"refs/heads/{base_branch}"
     for destination in destinations:
-        result = _git(
-            project_root,
-            "ls-remote",
-            "--exit-code",
-            "--heads",
-            destination,
-            base_branch,
-        )
-        if result.returncode == 2:
-            return False
+        result = _git(project_root, "ls-remote", "--heads", destination, wanted)
         if result.returncode != 0:
             detail = (result.stderr or result.stdout).strip() or "failed"
             raise RiskError(
                 f"cannot determine whether {destination} has {base_branch!r}: {detail}"
             )
+        names = {line.split("\t", 1)[-1] for line in result.stdout.splitlines()}
+        if wanted not in names:
+            return False
     return True
 
 

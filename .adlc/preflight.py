@@ -169,6 +169,23 @@ def protected_tool_tables(text: str) -> dict[str, Any]:
     return {name: tools.get(name) for name in PROTECTED_TOOLS}
 
 
+def shadowing_configs(protected: Path) -> list[Path]:
+    """Tool configuration under a protected file's directory that tools would
+    resolve instead of (or on top of) the protected file."""
+    found: list[Path] = []
+    for path in sorted(protected.parent.rglob("*")):
+        parts = set(path.relative_to(protected.parent).parts)
+        if parts & {".venv", "evidence", "__pycache__"} or any(
+            part.endswith("_cache") for part in parts
+        ):
+            continue
+        if path.name in SHADOWING_CONFIGS or (
+            path.name == "pyproject.toml" and path != protected
+        ):
+            found.append(path)
+    return found
+
+
 def workflow_triggers(text: str) -> str:
     """The top-level ``on:`` block of a workflow, normalized for comparison."""
     lines = text.splitlines()
@@ -176,6 +193,9 @@ def workflow_triggers(text: str) -> str:
     inside = False
     for line in lines:
         top_level = bool(line) and not line[0].isspace()
+        if top_level and inside and line.startswith("-"):
+            collected.append(line.rstrip())  # a block sequence at column 0
+            continue
         if top_level:
             key = line.split(":", 1)[0].strip().strip("'\"")
             if inside:
@@ -434,16 +454,15 @@ def quality_gate_issues(
     for relative, fragments in baseline.get("required_fragments", {}).items():
         target = project_root / relative
         text = target.read_text(encoding="utf-8") if target.is_file() else ""
-        for shadow in SHADOWING_CONFIGS:
-            if (target.parent / shadow).exists():
-                problems.append(
-                    issue(
-                        "quality-gate-configuration-changed",
-                        f"{shadow} next to {relative} would override its protected "
-                        "settings",
-                        human_approval=True,
-                    )
+        for shadow in shadowing_configs(target):
+            problems.append(
+                issue(
+                    "quality-gate-configuration-changed",
+                    f"{shadow.relative_to(project_root).as_posix()} would override "
+                    f"the protected settings of {relative}",
+                    human_approval=True,
                 )
+            )
         for ref in refs if relative.endswith(".toml") else []:
             base_text = command_output(project_root, "git", "show", f"{ref}:{relative}")
             if base_text is None:

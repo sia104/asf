@@ -784,6 +784,10 @@ def test_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
             evidence.load_manifest(root, run_id), building, "building", None, root, repo
         )
     command("git", "switch", "-c", "feature/guard", cwd=repo)
+    # Entering building records the feature branch; mirror that here.
+    evidence.update_manifest(
+        root, run_id, lambda value: value["git"].__setitem__("branch", "feature/guard")
+    )
     with pytest.raises(evidence.EvidenceError, match="has not run"):
         enforce()
     asf(repo, "gate", "run", run_id)
@@ -881,6 +885,8 @@ def test_weakened_quality_gates_block_preflight_runs_and_gates(tmp_path: Path) -
         "manual-trigger",
         "mypy-override",
         "working-directory-default",
+        "nested-pytest-ini",
+        "list-triggers",
         "change-gate-command",
         "conditional-step",
         "quoted-conditional-step",
@@ -934,6 +940,19 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
             encoding="utf-8",
         )
         code = "quality-gate-configuration-changed"
+    elif mutation == "nested-pytest-ini":
+        (repo / ".adlc" / "tests" / "pytest.ini").write_text(
+            '[pytest]\naddopts = -m "not integration"\n', encoding="utf-8"
+        )
+        code = "quality-gate-configuration-changed"
+    elif mutation == "list-triggers":
+        workflow = repo / ".github" / "workflows" / "adlc.yml"
+        text = workflow.read_text(encoding="utf-8")
+        workflow.write_text(
+            text.replace("on:\n  push:\n  pull_request:\n", "on:\n- push\n"),
+            encoding="utf-8",
+        )
+        code = "quality-gate-weakened"
     elif mutation == "working-directory-default":
         workflow = repo / ".github" / "workflows" / "adlc.yml"
         text = workflow.read_text(encoding="utf-8")
@@ -1474,6 +1493,7 @@ def seed_building_run(repo: Path, run_id: str) -> None:
                 }
             )
         value["lifecycle"] = state.as_dict()
+        value["git"]["branch"] = "feature/review"
 
     evidence.update_manifest(repo / ".adlc", run_id, to_building)
 
@@ -1493,6 +1513,13 @@ def test_cli_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None
     stale = asf(repo, "run", "transition", run_id, "reviewing", check=False)
     assert stale.returncode == 2
     assert "stale" in stale.stderr
+    asf(repo, "gate", "run", run_id)
+    command("git", "switch", "master", cwd=repo)
+    asf(repo, "gate", "run", run_id)
+    on_base = asf(repo, "run", "transition", run_id, "reviewing", check=False)
+    assert on_base.returncode == 2
+    assert "feature branch the run is building on" in on_base.stderr
+    command("git", "switch", "feature/review", cwd=repo)
     asf(repo, "gate", "run", run_id)
     asf(repo, "run", "transition", run_id, "reviewing")
     value = manifest(repo, run_id)
@@ -1574,3 +1601,23 @@ def test_local_base_behind_verified_origin_is_not_compared(tmp_path: Path) -> No
     result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
     codes = {item["code"] for item in json.loads(result.stdout)["issues"]}
     assert "quality-gate-configuration-changed" not in codes
+
+
+def test_run_creation_is_published_atomically(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    runs = repo / ".adlc" / "evidence" / "runs"
+    assert sorted(path.name for path in runs.iterdir()) == [run_id]
+    assert (runs / run_id / "events" / "event-0001.json").is_file()
+    again = asf(
+        repo,
+        "run",
+        "new",
+        "--run-id",
+        run_id,
+        "--request-file",
+        str(tmp_path / f"{run_id}-request.txt"),
+        check=False,
+    )
+    assert again.returncode == 2
+    assert "already exists" in again.stderr
