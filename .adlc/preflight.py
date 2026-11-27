@@ -1,4 +1,4 @@
-"""Deterministic repository and ADLC preflight checks."""
+"""Deterministic repository and ASF core preflight checks."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from adlc_config import ConfigError, load_config
 from gitops import GitOpsError, git_identity, is_project_repository
 
-EXPECTED_ADLC_VERSION = "V0.6"
+EXPECTED_ADLC_VERSION = "ASF-V1-dev"
 REQUIRED_SKILLS = ("spec-it", "implement-it", "test-it", "retrospect-it")
 
 
@@ -32,6 +32,16 @@ def command_output(project_root: Path, *command: str) -> str | None:
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return None
     return result.stdout.strip()
+
+
+def command_succeeds(project_root: Path, *command: str) -> bool:
+    try:
+        subprocess.run(
+            command, cwd=project_root, check=True, capture_output=True, timeout=10
+        )
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return False
+    return True
 
 
 def remote_name(remote: str | None) -> str | None:
@@ -129,50 +139,105 @@ def evidence_locality_issues(project_root: Path) -> list[dict[str, Any]]:
     return problems
 
 
+QUALITY_GATE_ISSUE_CODES = frozenset(
+    {
+        "missing-quality-gate-baseline",
+        "quality-gate-baseline-unreadable",
+        "quality-gate-baseline-weakened",
+        "quality-gate-weakened",
+        "quality-gate-configuration-changed",
+    }
+)
+
+
+def gate_identities(baseline: dict[str, Any]) -> set[tuple[str, str, str]]:
+    identities: set[tuple[str, str, str]] = set()
+    gates = baseline.get("required_gates", [])
+    for gate in gates if isinstance(gates, list) else []:
+        if isinstance(gate, dict):
+            identities.add(
+                (
+                    str(gate.get("name")),
+                    str(gate.get("command")),
+                    str(gate.get("execution_mode", "argv")),
+                )
+            )
+    return identities
+
+
+def baseline_weakening(
+    base_baseline: dict[str, Any], baseline: dict[str, Any]
+) -> list[str]:
+    """Describe every way ``baseline`` is less strict than ``base_baseline``."""
+    findings: list[str] = []
+    removed_commands = sorted(
+        set(base_baseline.get("required_commands", []))
+        - set(baseline.get("required_commands", []))
+    )
+    findings.extend(f"required command removed: {item}" for item in removed_commands)
+    removed_gates = sorted(gate_identities(base_baseline) - gate_identities(baseline))
+    findings.extend(f"required gate removed or changed: {item[0]}" for item in removed_gates)
+    for relative, fragments in base_baseline.get("required_fragments", {}).items():
+        kept = set(baseline.get("required_fragments", {}).get(relative, []))
+        if not set(fragments).issubset(kept):
+            findings.append(f"protected fragments removed for {relative}")
+    if base_baseline.get("workflow") != baseline.get("workflow"):
+        findings.append("quality-gate workflow path changed")
+    return findings
+
+
+def base_refs_for(project_root: Path, base_branch: str) -> list[str]:
+    refs = [f"refs/heads/{base_branch}"]
+    if command_output(
+        project_root, "git", "rev-parse", "--verify", "--quiet",
+        f"refs/remotes/origin/{base_branch}",
+    ):
+        refs.append(f"refs/remotes/origin/{base_branch}")
+    return refs
+
+
 def quality_gate_issues(
     project_root: Path, adlc_root: Path, base_branch: str
 ) -> list[dict[str, Any]]:
+    """Report quality-gate weakening. Every finding is a hard error."""
     baseline_path = adlc_root / "quality-gates.json"
     try:
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
         return [issue("missing-quality-gate-baseline", "Quality-gate baseline missing")]
+    if not isinstance(baseline, dict):
+        return [issue("missing-quality-gate-baseline", "Quality-gate baseline invalid")]
 
     problems: list[dict[str, Any]] = []
     try:
         relative_baseline = baseline_path.relative_to(project_root).as_posix()
     except ValueError:
         relative_baseline = ""
-    base_text = (
-        command_output(
-            project_root, "git", "show", f"{base_branch}:{relative_baseline}"
+    for ref in base_refs_for(project_root, base_branch) if relative_baseline else []:
+        if not command_succeeds(
+            project_root, "git", "cat-file", "-e", f"{ref}:{relative_baseline}"
+        ):
+            continue
+        base_text = command_output(
+            project_root, "git", "show", f"{ref}:{relative_baseline}"
         )
-        if relative_baseline
-        else None
-    )
-    if base_text:
         try:
-            base_baseline = json.loads(base_text)
+            base_baseline = json.loads(base_text or "")
         except json.JSONDecodeError:
-            base_baseline = {}
-        removed_commands = sorted(
-            set(base_baseline.get("required_commands", []))
-            - set(baseline.get("required_commands", []))
-        )
-        removed_fragments = any(
-            not set(fragments).issubset(
-                set(baseline.get("required_fragments", {}).get(relative, []))
+            base_baseline = None
+        if not isinstance(base_baseline, dict):
+            problems.append(
+                issue(
+                    "quality-gate-baseline-unreadable",
+                    f"Quality-gate baseline on {ref} cannot be read for comparison",
+                )
             )
-            for relative, fragments in base_baseline.get(
-                "required_fragments", {}
-            ).items()
-        )
-        if removed_commands or removed_fragments:
+            continue
+        for finding in baseline_weakening(base_baseline, baseline):
             problems.append(
                 issue(
                     "quality-gate-baseline-weakened",
-                    "Quality-gate baseline is less strict than the base branch",
-                    severity="warning",
+                    f"Quality-gate baseline is less strict than {ref}: {finding}",
                     human_approval=True,
                 )
             )
@@ -186,7 +251,6 @@ def quality_gate_issues(
                 issue(
                     "quality-gate-weakened",
                     f"Required CI command is absent: {command}",
-                    severity="warning",
                     human_approval=True,
                 )
             )
@@ -200,7 +264,6 @@ def quality_gate_issues(
                     issue(
                         "quality-gate-configuration-changed",
                         f"Protected quality-gate setting is absent from {relative}",
-                        severity="warning",
                         human_approval=True,
                     )
                 )

@@ -22,6 +22,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Check lock files are current
+        run: |
+          uv lock --check
+          uv lock --check --project .adlc
+
       - name: Sync bootstrap environment
         run: uv sync --frozen --extra dev
 
@@ -41,8 +46,21 @@ jobs:
         run: >
           uv run --frozen mypy
           src/adlc_bootstrap
+          src/asf
           .adlc/evidence.py
           .adlc/lifecycle.py
           .adlc/preflight.py
           .adlc/adlc_config.py
           .adlc/gitops.py
+          .adlc/asf_cli.py
+          .adlc/risk.py
+          .adlc/human.py
+
+      - name: Smoke-test the asf entry point
+        run: |
+          uv run --frozen asf --help
+          set +e
+          uv run --frozen asf land
+          code=$?
+          set -e
+          test "$code" -eq 3

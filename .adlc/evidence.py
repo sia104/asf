@@ -1,4 +1,17 @@
-"""Deterministic filesystem evidence capture for an ADLC run."""
+"""Deterministic run-state ledger for the ASF core.
+
+This module is a library. Run state is written only through the ``asf`` CLI
+(``asf_cli.py``); running this file directly is refused.
+
+Principles enforced here (specification section 4):
+
+* P1 facts, not claims: a quality gate passes only when ``asf gate run``
+  executed it itself; the result is bound to ``HEAD`` and the working-tree
+  fingerprint and is stale as soon as either changes. No command records a
+  pass from an assertion.
+* Transitions carry no outcome argument. Each guarded edge checks executed
+  facts; edges whose facts belong to a later delivery step fail closed.
+"""
 
 from __future__ import annotations
 
@@ -24,19 +37,26 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from adlc_config import ConfigError, load_config
-from gitops import GitOpsError, bootstrap_project, publish_feature
+from gitops import GitOpsError, bootstrap_project
+from human import HumanConfirmationError, confirm_human
 from lifecycle import (
-    LIFECYCLE_STAGES,
+    ABANDONED,
+    ESCALATED,
+    FAILURE_EDGES,
+    SUSPENDED_STATES,
+    TERMINAL_STATES,
+    WAITING_USAGE,
     LifecycleError,
+    LifecycleState,
     advance_lifecycle,
     lifecycle_from_dict,
     new_lifecycle,
 )
-from preflight import EXPECTED_ADLC_VERSION, run_preflight
+from preflight import EXPECTED_ADLC_VERSION, QUALITY_GATE_ISSUE_CODES, run_preflight
+from preflight import quality_gate_issues as preflight_quality_gate_issues
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "2.0"
 EVENT_SCHEMA_VERSION = "1.0"
-LIFECYCLE_VERSIONS = {"V0.3", "V0.4", "V0.5", "V0.6"}
 RAW_CATEGORIES = (
     "inputs",
     "outputs",
@@ -47,20 +67,6 @@ RAW_CATEGORIES = (
     "observations",
 )
 DERIVED_CATEGORIES = ("summaries", "traceability", "failures")
-STAGES = (
-    "spec-it",
-    "specification-approval",
-    "implement-it",
-    "test-it",
-    "ci",
-    "human-review",
-    "merge",
-)
-OUTCOMES = ("not_run", "running", "pass", "fail", "incomplete", "blocked")
-
-
-def has_lifecycle(manifest: dict[str, Any]) -> bool:
-    return manifest.get("adlc", {}).get("version") in LIFECYCLE_VERSIONS
 LESSON_TARGETS = (
     "product-test",
     "deterministic-adlc-control",
@@ -72,6 +78,8 @@ LESSON_TARGETS = (
     "no-action",
 )
 LESSON_STATUSES = ("proposed", "accepted", "rejected", "superseded")
+LESSON_SOURCE_STATES = ("learning", "closed", ABANDONED)
+GATE_SOURCE = "deterministic-execution"
 MAX_ATTACHMENT_BYTES = 1_000_000
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -92,6 +100,48 @@ SENSITIVE_CONTENT = (
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
 )
+# Exits whose exit facts are produced by a later delivery step. They fail
+# closed so that nothing passes silently before the check exists.
+NOT_IMPLEMENTED_EXITS: dict[tuple[str, str], str] = {
+    ("planning", "sealing"): (
+        "plan validation (REQ coverage, acyclic task DAG, disjoint file "
+        "ownership) is not implemented (step 2)"
+    ),
+    ("sealing", "building"): (
+        "holdout sealing and the public-test red check are not implemented (step 3)"
+    ),
+    ("reviewing", "evaluating"): (
+        "a clean fresh cross-family review round recorded by `asf review record` "
+        "is required; review recording is not implemented (step 2)"
+    ),
+    ("evaluating", "hardening"): (
+        "sealed holdout evaluation is not implemented (step 3)"
+    ),
+    ("hardening", "landing"): (
+        "harden scans and the README test are not implemented (step 4)"
+    ),
+    ("landing", "landed"): "`asf land` is not implemented (step 2)",
+}
+GOVERNANCE_CONTROLS: dict[str, dict[str, str]] = {
+    "feature_branch": {
+        "enforcement": "technical",
+        "note": "asf refuses to enter building on the base branch",
+    },
+    "executed_gates_only": {
+        "enforcement": "technical",
+        "note": "gate passes only from asf gate run, bound to HEAD and tree",
+    },
+    "quality_gate_changes": {
+        "enforcement": "technical",
+        "note": "weakening against the base branch is a hard preflight error",
+    },
+    "human_decisions": {
+        "enforcement": "procedural",
+        "note": "interactive /dev/tty challenge; sandboxing arrives in step 3",
+    },
+    "ci_before_merge": {"enforcement": "procedural", "note": "AGENTS.md"},
+    "human_merge": {"enforcement": "procedural", "note": "AGENTS.md"},
+}
 
 
 class EvidenceError(Exception):
@@ -315,18 +365,6 @@ def quality_gate_definitions(root: Path) -> list[dict[str, Any]]:
     return gates
 
 
-def required_gate_names(root: Path) -> set[str]:
-    return {gate["name"] for gate in quality_gate_definitions(root)}
-
-
-def required_gate_identifiers(root: Path) -> set[str]:
-    return {
-        value
-        for gate in quality_gate_definitions(root)
-        for value in (gate["name"], gate["command"])
-    }
-
-
 def git_head(project_root: Path) -> str | None:
     return run_command("git", "rev-parse", "HEAD", cwd=project_root)
 
@@ -447,6 +485,13 @@ def require_list(value: object, label: str) -> list[Any]:
     return value
 
 
+def manifest_lifecycle(manifest: dict[str, Any]) -> LifecycleState:
+    try:
+        return lifecycle_from_dict(manifest.get("lifecycle"))
+    except LifecycleError as error:
+        raise EvidenceError(str(error)) from error
+
+
 def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
     required = {
         "schema_version",
@@ -458,8 +503,12 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
         "adlc",
         "context",
         "git",
-        "stages",
+        "lifecycle",
+        "transitions",
+        "governance",
+        "retrospective",
         "verification",
+        "risk_assessments",
         "human_decisions",
         "failures_and_interventions",
         "artifacts",
@@ -484,81 +533,55 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
     if not isinstance(adlc.get("version"), str) or not adlc["version"]:
         raise EvidenceError("adlc.version must be a non-empty string")
     require_list(adlc.get("skills"), "adlc.skills")
-    require_mapping(manifest["context"], "context")
-    git_context = require_mapping(manifest["git"], "git")
     context = require_mapping(manifest["context"], "context")
-    if adlc["version"] == EXPECTED_ADLC_VERSION:
-        original_request = context.get("original_request")
-        if not isinstance(original_request, str) or not original_request:
-            raise EvidenceError("V0.6 runs require context.original_request")
-
-    if adlc["version"] in LIFECYCLE_VERSIONS:
-        try:
-            lifecycle = lifecycle_from_dict(
-                require_mapping(manifest.get("lifecycle"), "lifecycle")
-            )
-        except LifecycleError as error:
-            raise EvidenceError(str(error)) from error
-        if lifecycle.active_run_id != expected_run_id:
-            raise EvidenceError("lifecycle active_run_id does not match the run")
-        if (manifest["ended_at"] is None) != lifecycle.open:
-            raise EvidenceError("run closure timestamp does not match lifecycle state")
-        governance = require_mapping(manifest.get("governance"), "governance")
-        controls = require_mapping(governance.get("controls"), "governance.controls")
-        for control in (
-            "feature_branch",
-            "ci_before_merge",
-            "human_merge",
-            "quality_gate_changes",
+    original_request = context.get("original_request")
+    if not isinstance(original_request, str) or not original_request:
+        raise EvidenceError("runs require context.original_request")
+    specification = context.get("specification")
+    if specification is not None:
+        specification = require_mapping(specification, "context.specification")
+        if not isinstance(specification.get("path"), str) or not SHA256.fullmatch(
+            str(specification.get("sha256", ""))
         ):
-            value = require_mapping(
-                controls.get(control), f"governance.controls.{control}"
-            )
-            if value.get("enforcement") not in {"procedural", "technical"}:
-                raise EvidenceError(f"governance control {control} lacks enforcement")
-        history = (*lifecycle.completed_stages, lifecycle.current_stage)
-        if adlc["version"] == EXPECTED_ADLC_VERSION and "pull-request" in history:
-            pull_request = require_mapping(
-                git_context.get("pull_request"), "git.pull_request"
-            )
-            publication = require_mapping(
-                git_context.get("publication"), "git.publication"
-            )
-            if not pull_request.get("url") or not pull_request.get("number"):
-                raise EvidenceError("pull-request lifecycle lacks PR context")
-            for field in ("remote", "branch", "commit"):
-                if not publication.get(field):
-                    raise EvidenceError(
-                        f"pull-request lifecycle lacks publication {field}"
-                    )
-        if (
-            adlc["version"] == EXPECTED_ADLC_VERSION
-            and "merge" in lifecycle.completed_stages
-        ):
-            if stages := manifest.get("stages"):
-                merge_stage = require_mapping(stages.get("merge"), "stages.merge")
-                if merge_stage.get("status") != "pass":
-                    raise EvidenceError(
-                        "completed merge lifecycle requires a passing merge stage"
-                    )
+            raise EvidenceError("context.specification requires a path and sha256")
+    require_mapping(manifest["git"], "git")
 
-    stages = require_mapping(manifest["stages"], "stages")
-    for stage in STAGES:
-        stage_value = require_mapping(stages.get(stage), f"stages.{stage}")
-        if stage_value.get("status") not in OUTCOMES:
-            raise EvidenceError(f"stages.{stage}.status is invalid")
-        require_list(stage_value.get("evidence"), f"stages.{stage}.evidence")
+    lifecycle = manifest_lifecycle(manifest)
+    if lifecycle.active_run_id != expected_run_id:
+        raise EvidenceError("lifecycle active_run_id does not match the run")
+    if (manifest["ended_at"] is None) != lifecycle.open:
+        raise EvidenceError("run closure timestamp does not match lifecycle state")
+    transitions = require_list(manifest["transitions"], "transitions")
+    if len(transitions) != len(lifecycle.history):
+        raise EvidenceError("transition log does not match lifecycle history")
+    path = (*lifecycle.history, lifecycle.current_state)
+    for index, entry_value in enumerate(transitions):
+        entry = require_mapping(entry_value, f"transitions[{index}]")
+        if (entry.get("from"), entry.get("to")) != (path[index], path[index + 1]):
+            raise EvidenceError(f"transitions[{index}] does not match lifecycle history")
+
+    governance = require_mapping(manifest["governance"], "governance")
+    controls = require_mapping(governance.get("controls"), "governance.controls")
+    for control in GOVERNANCE_CONTROLS:
+        value = require_mapping(controls.get(control), f"governance.controls.{control}")
+        if value.get("enforcement") not in {"procedural", "technical"}:
+            raise EvidenceError(f"governance control {control} lacks enforcement")
+    require_mapping(manifest["retrospective"], "retrospective")
 
     verification = require_mapping(manifest["verification"], "verification")
-    for field in (
-        "tests",
-        "quality_gates",
-        "unverified_acceptance_criteria",
-        "runtime_e2e",
-    ):
+    for field in ("quality_gates", "unverified_acceptance_criteria"):
         require_list(verification.get(field), f"verification.{field}")
-    require_mapping(verification.get("ci"), "verification.ci")
-    require_list(manifest["human_decisions"], "human_decisions")
+    for index, gate_value in enumerate(verification["quality_gates"]):
+        gate = require_mapping(gate_value, f"verification.quality_gates[{index}]")
+        if gate.get("source") != GATE_SOURCE:
+            raise EvidenceError("quality gate results must come from asf gate run")
+    require_list(manifest["risk_assessments"], "risk_assessments")
+    for index, decision_value in enumerate(
+        require_list(manifest["human_decisions"], "human_decisions")
+    ):
+        decision = require_mapping(decision_value, f"human_decisions[{index}]")
+        if decision.get("actor") != "human" or not decision.get("provenance"):
+            raise EvidenceError(f"human_decisions[{index}] lacks verified provenance")
     require_list(manifest["failures_and_interventions"], "failures_and_interventions")
 
     for index, artifact_value in enumerate(
@@ -602,6 +625,49 @@ def load_manifest(root: Path, run_id: str) -> dict[str, Any]:
     return manifest
 
 
+def validate_artifacts(root: Path, run_id: str, manifest: dict[str, Any]) -> None:
+    directory = run_directory(root, run_id)
+    for artifact in manifest["artifacts"]:
+        if artifact["type"] in {"reference", "repository"}:
+            continue
+        path = directory / artifact["path"]
+        if not path.is_file():
+            raise EvidenceError(f"missing evidence: {artifact['path']}")
+        if sha256_file(path) != artifact["sha256"]:
+            raise EvidenceError(f"evidence hash mismatch: {artifact['path']}")
+
+
+def validate_events(root: Path, run_id: str, manifest: dict[str, Any]) -> None:
+    previous_hash: str | None = None
+    for sequence in range(1, manifest["revision"] + 1):
+        path = event_path(root, run_id, sequence)
+        event = load_json(path)
+        if event.get("schema_version") != EVENT_SCHEMA_VERSION:
+            raise EvidenceError(f"unsupported event schema: {path.name}")
+        if event.get("run_id") != run_id or event.get("sequence") != sequence:
+            raise EvidenceError(f"event identity mismatch: {path.name}")
+        if event.get("previous_event_sha256") != previous_hash:
+            raise EvidenceError(f"event chain mismatch: {path.name}")
+        require_list(event.get("changes"), f"{path.name}.changes")
+        previous_hash = sha256_file(path)
+    extras = list(
+        (run_directory(root, run_id) / "events").glob(
+            f"event-{manifest['revision'] + 1:04d}.json"
+        )
+    )
+    if extras:
+        raise EvidenceError("event journal extends beyond manifest revision")
+    final_event = load_json(event_path(root, run_id, manifest["revision"]))
+    if final_event.get("manifest_sha256") != json_sha256(manifest):
+        raise EvidenceError("current manifest does not match the final event")
+
+
+def verify_ledger(root: Path, run_id: str, manifest: dict[str, Any]) -> None:
+    """Refuse to trust or extend a run whose ledger or evidence was altered."""
+    validate_artifacts(root, run_id, manifest)
+    validate_events(root, run_id, manifest)
+
+
 def update_manifest(
     root: Path,
     run_id: str,
@@ -612,21 +678,16 @@ def update_manifest(
     path = manifest_path(root, run_id)
     with manifest_lock(root, run_id):
         manifest = load_manifest(root, run_id)
+        verify_ledger(root, run_id, manifest)
         before = copy.deepcopy(manifest)
         revision = manifest["revision"]
         changed = update(manifest)
         if changed is False:
             return manifest
-        if not has_lifecycle(manifest):
-            history = run_directory(root, run_id) / "raw" / "manifest-history"
-            write_json_new(
-                history / f"revision-{revision:04d}.json", before, readonly=True
-            )
         manifest["revision"] = revision + 1
         manifest["updated_at"] = utc_now()
         validate_manifest(manifest, run_id)
-        if has_lifecycle(manifest):
-            append_event(root, run_id, event_type, before, manifest)
+        append_event(root, run_id, event_type, before, manifest)
         atomic_write_json(path, manifest)
         return manifest
 
@@ -652,53 +713,52 @@ def new_run_id() -> str:
     return f"{timestamp}-{secrets.token_hex(4)}"
 
 
-def detected_base_branch(project_root: Path) -> str | None:
-    remote_head = run_command(
-        "git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=project_root
-    )
-    if remote_head and "/" in remote_head:
-        return remote_head.split("/", 1)[1]
-    for candidate in ("main", "master"):
-        if run_command(
-            "git", "show-ref", "--verify", f"refs/heads/{candidate}", cwd=project_root
-        ):
-            return candidate
-    return None
+def quality_gate_blockers(root: Path, project_root: Path, base_branch: str) -> None:
+    """Weakened quality gates are a hard failure (AGENTS.md, spec section 10)."""
+    blockers = [
+        item
+        for item in preflight_quality_gate_issues(project_root, root, base_branch)
+        if item["code"] in QUALITY_GATE_ISSUE_CODES and item["severity"] == "error"
+    ]
+    if blockers:
+        details = "; ".join(item["message"] for item in blockers)
+        raise EvidenceError(
+            f"quality gates are weakened or unverifiable ({details}); "
+            "weakening requires explicit human approval on the base branch"
+        )
 
 
 def create_run(args: argparse.Namespace) -> None:
     root = Path(args.root).resolve()
     project_root = Path.cwd().resolve()
     adlc_version = canonical_adlc_version(root)
-    if args.adlc_version and args.adlc_version != adlc_version:
+    if adlc_version != EXPECTED_ADLC_VERSION:
         raise EvidenceError(
-            f"--adlc-version {args.adlc_version!r} conflicts with canonical "
-            f"version {adlc_version!r}"
+            f"core version {adlc_version!r} does not match {EXPECTED_ADLC_VERSION!r}"
         )
-    try:
-        config = load_config(root)
-        if args.base_branch and args.base_branch != config.base_branch:
-            raise EvidenceError(
-                "--base-branch conflicts with configured ADLC base_branch"
-            )
-        bootstrap_project(project_root, config)
-    except (ConfigError, GitOpsError) as error:
-        raise EvidenceError(str(error)) from error
     run_id = args.run_id or new_run_id()
     validate_identifier(run_id, "run ID")
     for label in ("project", "harness", "model"):
         reject_sensitive_text(getattr(args, label), label)
-    request_content: bytes | None = None
-    if adlc_version == EXPECTED_ADLC_VERSION and not args.request_file:
-        raise EvidenceError("V0.6 runs require a non-empty initiating request artifact")
-    if args.request_file:
-        request_source = Path(args.request_file).resolve()
-        request_content = safe_attachment(request_source, "original-request.txt")
-        if not request_content.strip():
-            raise EvidenceError("initiating request artifact must be non-empty")
+    if not args.request_file:
+        raise EvidenceError("runs require a non-empty initiating request artifact")
+    request_content = safe_attachment(
+        Path(args.request_file).resolve(), "original-request.txt"
+    )
+    if not request_content.strip():
+        raise EvidenceError("initiating request artifact must be non-empty")
     directory = run_directory(root, run_id)
     if directory.exists():
         raise EvidenceError(f"run already exists: {run_id}")
+    try:
+        config = load_config(root)
+        bootstrap_project(project_root, config)
+    except (ConfigError, GitOpsError) as error:
+        raise EvidenceError(str(error)) from error
+
+    base_branch = config.base_branch
+    preflight = run_preflight(project_root, root, base_branch)
+    quality_gate_blockers(root, project_root, base_branch)
 
     for category in RAW_CATEGORIES:
         (directory / "raw" / category).mkdir(parents=True, exist_ok=False)
@@ -706,8 +766,6 @@ def create_run(args: argparse.Namespace) -> None:
     for category in DERIVED_CATEGORIES:
         (directory / "derived" / category).mkdir(parents=True, exist_ok=False)
 
-    base_branch = config.base_branch
-    preflight = run_preflight(project_root, root, base_branch)
     preflight_path = directory / "raw" / "observations" / "preflight.json"
     write_json_new(preflight_path, preflight, readonly=True)
     preflight_artifact = {
@@ -718,53 +776,44 @@ def create_run(args: argparse.Namespace) -> None:
         "size": preflight_path.stat().st_size,
         "created_at": utc_now(),
     }
-    artifacts: list[dict[str, Any]] = [preflight_artifact]
-    original_request: str | None = None
-    if request_content is not None:
-        request_path = directory / "raw" / "inputs" / "original-request.txt"
-        request_path.write_bytes(request_content)
-        request_path.chmod(0o444)
-        original_request = "raw/inputs/original-request.txt"
-        artifacts.append(
-            {
-                "type": "file",
-                "category": "inputs",
-                "path": original_request,
-                "sha256": sha256_bytes(request_content),
-                "size": len(request_content),
-                "created_at": utc_now(),
-            }
-        )
+    request_path = directory / "raw" / "inputs" / "original-request.txt"
+    request_path.write_bytes(request_content)
+    request_path.chmod(0o444)
+    original_request = "raw/inputs/original-request.txt"
+    artifacts: list[dict[str, Any]] = [
+        preflight_artifact,
+        {
+            "type": "file",
+            "category": "inputs",
+            "path": original_request,
+            "sha256": sha256_bytes(request_content),
+            "size": len(request_content),
+            "created_at": utc_now(),
+        },
+    ]
 
     git_commit = run_command("git", "rev-parse", "HEAD", cwd=project_root)
+    origin = sanitized_repository_url(
+        run_command("git", "config", "--get", "remote.origin.url", cwd=project_root)
+    )
     agents_path = project_root / "AGENTS.md"
-    agents_hash = sha256_file(agents_path) if agents_path.is_file() else None
     manifest: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
         "revision": 1,
         "started_at": utc_now(),
         "ended_at": None,
-        "project": {
-            "name": args.project or project_root.name,
-            "repository": sanitized_repository_url(
-                run_command(
-                    "git",
-                    "config",
-                    "--get",
-                    "remote.origin.url",
-                    cwd=project_root,
-                )
-            ),
-        },
+        "project": {"name": args.project or project_root.name, "repository": origin},
         "adlc": {
             "version": adlc_version,
-            "agents_md_sha256": agents_hash,
+            "agents_md_sha256": (
+                sha256_file(agents_path) if agents_path.is_file() else None
+            ),
             "skills": skill_records(project_root),
         },
         "context": {
             "original_request": original_request,
-            "approved_specification": None,
+            "specification": None,
             "harness": args.harness,
             "model": args.model,
             "runtime_versions": {
@@ -777,42 +826,20 @@ def create_run(args: argparse.Namespace) -> None:
             "branch": run_command("git", "branch", "--show-current", cwd=project_root),
             "base_branch": base_branch,
             "commits": [git_commit] if git_commit else [],
-            "origin": sanitized_repository_url(
-                run_command(
-                    "git", "config", "--get", "remote.origin.url", cwd=project_root
-                )
-            ),
-            "publication": {"remote": None, "branch": None, "commit": None},
-            "pull_request": {"number": None, "url": None},
-            "merge_status": "not_merged",
+            "origin": origin,
         },
-        "stages": {stage: {"status": "not_run", "evidence": []} for stage in STAGES},
         "lifecycle": new_lifecycle(run_id).as_dict(),
+        "transitions": [],
         "governance": {
-            "controls": {
-                "feature_branch": {"enforcement": "procedural"},
-                "ci_before_merge": {"enforcement": "procedural"},
-                "human_merge": {"enforcement": "procedural"},
-                "quality_gate_changes": {"enforcement": "procedural"},
-            },
+            "controls": copy.deepcopy(GOVERNANCE_CONTROLS),
             "preflight_evidence": preflight_artifact["path"],
         },
         "retrospective": {"status": "not_due", "required_action": None},
-        "verification": {
-            "tests": [],
-            "ci": {"status": "not_run", "workflow_run": None, "evidence": []},
-            "quality_gates": [],
-            "unverified_acceptance_criteria": [],
-            "runtime_e2e": [],
-        },
+        "verification": {"quality_gates": [], "unverified_acceptance_criteria": []},
+        "risk_assessments": [],
         "human_decisions": [],
         "failures_and_interventions": [],
         "artifacts": artifacts,
-    }
-    manifest["stages"]["spec-it"] = {
-        "status": "running",
-        "evidence": [],
-        "recorded_at": utc_now(),
     }
     validate_manifest(manifest, run_id)
     write_json_new(directory / "manifest.json", manifest)
@@ -1071,24 +1098,74 @@ def ensure_evidence_local(project_root: Path) -> None:
         raise EvidenceError(".adlc/evidence/ contains tracked files")
 
 
+
+def require_open_run(manifest: dict[str, Any]) -> LifecycleState:
+    state = manifest_lifecycle(manifest)
+    if not state.open:
+        raise EvidenceError(f"run is {state.current_state}; it accepts no new results")
+    return state
+
+
 def gate_matches(record: dict[str, Any], gate: dict[str, Any]) -> bool:
     return bool(
-        record.get("name") == gate["name"]
+        record.get("source") == GATE_SOURCE
+        and record.get("name") == gate["name"]
         and record.get("command") == gate["command"]
+        and record.get("execution_mode") == gate["execution_mode"]
     )
 
 
 def gate_is_fresh(record: dict[str, Any], state: dict[str, Any]) -> bool:
     return bool(
-        record.get("head") == state["head"]
+        state["head"] is not None
+        and record.get("head") == state["head"]
         and record.get("working_tree_fingerprint")
         == state["working_tree_fingerprint"]
     )
 
 
+def verify_gate_execution(
+    root: Path, manifest: dict[str, Any], record: dict[str, Any]
+) -> None:
+    """Require the immutable execution record behind a gate result to agree."""
+    name = record.get("name")
+    evidence = record.get("evidence")
+    if not isinstance(evidence, list) or len(evidence) != 1:
+        raise EvidenceError(f"quality gate {name} lacks its execution record")
+    registered = [
+        artifact
+        for artifact in manifest["artifacts"]
+        if artifact["type"] == "file"
+        and artifact["category"] == "tests"
+        and artifact.get("path") == evidence[0]
+    ]
+    if len(registered) != 1:
+        raise EvidenceError(f"quality gate {name} execution record is not registered")
+    path = run_directory(root, manifest["run_id"]) / registered[0]["path"]
+    if not path.is_file() or sha256_file(path) != registered[0]["sha256"]:
+        raise EvidenceError(f"quality gate {name} execution record was altered")
+    executed = load_json(path)
+    for field in ("name", "command", "execution_mode", "exit_code", "head"):
+        if executed.get(field) != record.get(field):
+            raise EvidenceError(f"quality gate {name} result disagrees with execution")
+    if executed.get("working_tree_fingerprint") != record.get(
+        "working_tree_fingerprint"
+    ):
+        raise EvidenceError(f"quality gate {name} result disagrees with execution")
+    if (
+        executed.get("post_execution_head") != executed.get("head")
+        or executed.get("post_execution_working_tree_fingerprint")
+        != executed.get("working_tree_fingerprint")
+    ):
+        raise EvidenceError(f"quality gate {name} changed the repository it checked")
+
+
 def ensure_required_gates_current(
     manifest: dict[str, Any], root: Path, project_root: Path
 ) -> None:
+    """Every required gate must have been executed by asf, passed, and be fresh."""
+    quality_gate_blockers(root, project_root, manifest["git"]["base_branch"])
+    verify_ledger(root, manifest["run_id"], manifest)
     state = repository_state(project_root)
     for gate in quality_gate_definitions(root):
         matching = [
@@ -1099,39 +1176,11 @@ def ensure_required_gates_current(
         if not matching:
             raise EvidenceError(f"required quality gate has not run: {gate['name']}")
         record = matching[-1]
-        if record.get("source") != "deterministic-execution":
-            raise EvidenceError(f"required quality gate is not deterministic: {gate['name']}")
-        if record.get("status") != "pass":
+        if record.get("status") != "pass" or record.get("exit_code") != 0:
             raise EvidenceError(f"required quality gate did not pass: {gate['name']}")
         if not gate_is_fresh(record, state):
             raise EvidenceError(f"required quality gate is stale: {gate['name']}")
-
-
-def selected_pr_title(
-    manifest: dict[str, Any], root: Path, project_root: Path
-) -> str | None:
-    run_dir = run_directory(root, manifest["run_id"])
-    approved = manifest["context"].get("approved_specification")
-    if isinstance(approved, str):
-        for artifact in manifest["artifacts"]:
-            if artifact.get("path") == approved and artifact["type"] == "file":
-                spec_path = run_dir / approved
-                if spec_path.is_file():
-                    for line in spec_path.read_text(encoding="utf-8").splitlines():
-                        stripped = line.strip()
-                        if stripped.startswith("# "):
-                            return stripped.removeprefix("# ").strip()[:120]
-    original = manifest["context"].get("original_request")
-    if isinstance(original, str):
-        request_path = run_dir / original
-        if request_path.is_file():
-            summary = request_path.read_text(encoding="utf-8").strip().splitlines()[0]
-            if summary:
-                return summary[:120]
-    branch = run_command("git", "branch", "--show-current", cwd=project_root)
-    if branch and branch not in {manifest["git"].get("base_branch")}:
-        return branch.replace("/", " ")[:120]
-    return None
+        verify_gate_execution(root, manifest, record)
 
 
 def record_gate_artifact(
@@ -1155,234 +1204,24 @@ def record_gate_artifact(
     }
 
 
-def candidate_lessons_for_run(root: Path, run_id: str) -> list[str]:
-    lessons_root = root / "evidence" / "lessons"
-    if not lessons_root.is_dir():
-        return []
-    lesson_ids: list[str] = []
-    for candidate_path in sorted(lessons_root.glob("*/candidate.json")):
-        candidate = load_json(candidate_path)
-        support = require_list(
-            candidate.get("supporting_evidence"), "candidate.supporting_evidence"
-        )
-        if any(
-            isinstance(item, dict) and item.get("run_id") == run_id
-            for item in support
-        ):
-            lesson_id = candidate.get("lesson_id")
-            if isinstance(lesson_id, str):
-                lesson_ids.append(lesson_id)
-    return lesson_ids
-
-
-LIFECYCLE_STAGE_RECORDS = {
-    "specification": "spec-it",
-    "human-specification-approval": "specification-approval",
-    "implementation": "implement-it",
-    "independent-testing": "test-it",
-    "ci": "ci",
-    "human-review": "human-review",
-    "merge": "merge",
-}
-
-
-def latest_decision(manifest: dict[str, Any], gate: str) -> str | None:
-    decisions = [
-        item["decision"] for item in manifest["human_decisions"] if item["gate"] == gate
-    ]
-    return decisions[-1] if decisions else None
-
-
-def branch_is_pushed(project_root: Path) -> bool:
-    local = run_command("git", "rev-parse", "HEAD", cwd=project_root)
-    upstream = run_command("git", "rev-parse", "@{upstream}", cwd=project_root)
-    return local is not None and local == upstream
-
-
-def enforce_transition(
-    manifest: dict[str, Any],
-    current: str,
-    target: str,
-    outcome: str,
-    root: Path,
-    project_root: Path,
-) -> None:
-    if current == "independent-testing" and target == "remediation":
-        if outcome not in {"fail", "incomplete"}:
-            raise EvidenceError(
-                "remediation requires a failed or incomplete test outcome"
-            )
-    elif outcome != "pass":
-        raise EvidenceError("advancing this lifecycle stage requires a pass outcome")
-
-    if current == "human-specification-approval":
-        if latest_decision(manifest, "specification") != "approved":
-            raise EvidenceError("human specification approval has not been recorded")
-        if not manifest["context"].get("approved_specification"):
-            raise EvidenceError("the approved specification reference is missing")
-    if target == "implementation":
-        branch = run_command("git", "branch", "--show-current", cwd=project_root)
-        base = manifest["git"].get("base_branch")
-        if not branch or branch == base:
-            raise EvidenceError("implementation requires a feature branch")
-        if (
-            current == "remediation"
-            and latest_decision(manifest, "implementation") != "approved"
-        ):
-            raise EvidenceError("remediation requires an approved human decision")
-        manifest["git"]["branch"] = branch
-    if (
-        current == "implementation"
-        and target == "independent-testing"
-        and manifest["adlc"]["version"] == EXPECTED_ADLC_VERSION
-    ):
-        ensure_evidence_local(project_root)
-        ensure_required_gates_current(manifest, root, project_root)
-    if (
-        current == "independent-testing"
-        and target == "pull-request"
-        and manifest["adlc"]["version"] == EXPECTED_ADLC_VERSION
-    ):
-        publication = manifest["git"].get("publication", {})
-        pull_request = manifest["git"].get("pull_request", {})
-        if not all(publication.get(field) for field in ("remote", "branch", "commit")):
-            raise EvidenceError("pull request requires recorded feature publication")
-        if not pull_request.get("url") or not pull_request.get("number"):
-            raise EvidenceError("pull request requires recorded PR context")
-    if current == "pull-request":
-        if not manifest["git"]["pull_request"].get("url"):
-            raise EvidenceError("CI requires a recorded pull request")
-        if not branch_is_pushed(project_root):
-            raise EvidenceError("the feature branch must be pushed before CI")
-    if current == "ci" and manifest["verification"]["ci"]["status"] != "pass":
-        raise EvidenceError("human review requires passing CI")
-    if current == "human-review" and latest_decision(manifest, "merge") != "approved":
-        raise EvidenceError("merge requires recorded human review approval")
-    if current == "merge" and manifest["git"]["merge_status"] != "merged":
-        raise EvidenceError("run closure requires a recorded merge")
-
-
-def transition_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-    project_root = Path.cwd().resolve()
-
-    def transition(manifest: dict[str, Any]) -> None:
-        ensure_evidence_refs(manifest, args.evidence)
-        try:
-            state = lifecycle_from_dict(manifest["lifecycle"])
-            next_state = advance_lifecycle(state, args.target)
-            enforce_transition(
-                manifest,
-                state.current_stage,
-                args.target,
-                args.outcome,
-                root,
-                project_root,
-            )
-        except LifecycleError as error:
-            raise EvidenceError(str(error)) from error
-        stage = LIFECYCLE_STAGE_RECORDS.get(state.current_stage)
-        if stage:
-            manifest["stages"][stage] = {
-                "status": args.outcome,
-                "evidence": args.evidence,
-                "recorded_at": utc_now(),
-            }
-        manifest["lifecycle"] = next_state.as_dict()
-        if args.target == "run-closure":
-            manifest["ended_at"] = utc_now()
-            manifest["retrospective"] = {
-                "status": "pending",
-                "required_action": "invoke retrospect-it",
-                "recorded_at": utc_now(),
-            }
-        if args.target == "retrospective":
-            lesson_ids = candidate_lessons_for_run(root, args.run_id)
-            manifest["retrospective"] = {
-                "status": "complete",
-                "required_action": None,
-                "candidate_lessons_proposed": bool(lesson_ids),
-                "candidate_lesson_count": len(lesson_ids),
-                "candidate_lessons": lesson_ids,
-                "recorded_at": utc_now(),
-            }
-
-    update_manifest(root, args.run_id, transition, event_type="lifecycle.transitioned")
-
-
-def lifecycle_command(args: argparse.Namespace) -> None:
-    manifest = load_manifest(Path(args.root).resolve(), args.run_id)
-    if "lifecycle" not in manifest:
-        raise EvidenceError("run predates the V0.3 lifecycle controller")
-    print(json.dumps(manifest["lifecycle"], indent=2, sort_keys=True))
-
-
-def stage_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-
-    def record(manifest: dict[str, Any]) -> None:
-        ensure_evidence_refs(manifest, args.evidence)
-        manifest["stages"][args.stage] = {
-            "status": args.status,
-            "evidence": args.evidence,
-            "recorded_at": utc_now(),
-        }
-
-    update_manifest(root, args.run_id, record, event_type="stage.recorded")
-
-
-def specification_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-
-    def record(manifest: dict[str, Any]) -> None:
-        ensure_evidence_refs(manifest, [args.evidence])
-        if has_lifecycle(manifest):
-            state = lifecycle_from_dict(manifest["lifecycle"])
-            if state.current_stage != "human-specification-approval":
-                raise EvidenceError(
-                    "approved specification can only be recorded at its approval stage"
-                )
-        manifest["context"]["approved_specification"] = args.evidence
-
-    update_manifest(
-        root, args.run_id, record, event_type="specification.approved-reference"
-    )
-
-
-def gate_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-    if args.status == "pass" and args.name in required_gate_identifiers(root):
-        raise EvidenceError(
-            "required deterministic gates cannot be manually recorded as pass"
-        )
-
-    def record(manifest: dict[str, Any]) -> None:
-        ensure_evidence_refs(manifest, args.evidence)
-        manifest["verification"]["quality_gates"].append(
-            {
-                "name": args.name,
-                "status": args.status,
-                "source": "manual",
-                "evidence": args.evidence,
-                "recorded_at": utc_now(),
-            }
-        )
-
-    update_manifest(root, args.run_id, record, event_type="quality-gate.recorded")
-
-
-def gate_run_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-    project_root = Path.cwd().resolve()
+def select_gates(root: Path, names: Sequence[str]) -> list[dict[str, Any]]:
     gates = quality_gate_definitions(root)
-    matching = [
-        gate
-        for gate in gates
-        if gate["name"] == args.name or gate["command"] == args.name
-    ]
-    if not matching:
-        raise EvidenceError(f"unknown required deterministic gate: {args.name}")
-    gate = matching[0]
+    if not names:
+        return gates
+    selected: list[dict[str, Any]] = []
+    for name in names:
+        matching = [
+            gate for gate in gates if gate["name"] == name or gate["command"] == name
+        ]
+        if not matching:
+            raise EvidenceError(f"unknown required deterministic gate: {name}")
+        selected.append(matching[0])
+    return selected
+
+
+def execute_gate(
+    root: Path, project_root: Path, run_id: str, gate: dict[str, Any]
+) -> str:
     before_state = repository_state(project_root)
     started_at = utc_now()
     if gate["execution_mode"] == "shell":
@@ -1391,7 +1230,12 @@ def gate_run_command(args: argparse.Namespace) -> None:
         result = command_result(shlex.split(gate["command"]), project_root)
     ended_at = utc_now()
     after_state = repository_state(project_root)
-    status = "pass" if result.returncode == 0 else "fail"
+    stable = (
+        after_state["head"] == before_state["head"]
+        and after_state["working_tree_fingerprint"]
+        == before_state["working_tree_fingerprint"]
+    )
+    status = "pass" if result.returncode == 0 and stable else "fail"
     execution_record = {
         "schema_version": SCHEMA_VERSION,
         "name": gate["name"],
@@ -1401,6 +1245,7 @@ def gate_run_command(args: argparse.Namespace) -> None:
         "ended_at": ended_at,
         "exit_code": result.returncode,
         "status": status,
+        "repository_stable": stable,
         "stdout": result.stdout,
         "stderr": result.stderr,
         "head": before_state["head"],
@@ -1412,49 +1257,337 @@ def gate_run_command(args: argparse.Namespace) -> None:
             "working_tree_fingerprint"
         ],
     }
-    artifact = record_gate_artifact(root, args.run_id, gate["name"], execution_record)
+    artifact = record_gate_artifact(root, run_id, gate["name"], execution_record)
 
     def record(manifest: dict[str, Any]) -> None:
+        require_open_run(manifest)
         manifest["artifacts"].append(artifact)
         manifest["verification"]["quality_gates"].append(
             {
                 "name": gate["name"],
                 "command": gate["command"],
                 "execution_mode": gate["execution_mode"],
-                "source": "deterministic-execution",
+                "source": GATE_SOURCE,
                 "status": status,
                 "exit_code": result.returncode,
+                "repository_stable": stable,
                 "head": before_state["head"],
                 "branch": before_state["branch"],
                 "working_tree_status": before_state["working_tree_status"],
-                "working_tree_fingerprint": before_state[
-                    "working_tree_fingerprint"
-                ],
+                "working_tree_fingerprint": before_state["working_tree_fingerprint"],
                 "evidence": [artifact["path"]],
                 "recorded_at": ended_at,
             }
         )
 
-    update_manifest(root, args.run_id, record, event_type="quality-gate.executed")
-    print(json.dumps({"name": gate["name"], "status": status}, sort_keys=True))
+    update_manifest(root, run_id, record, event_type="quality-gate.executed")
+    return status
 
 
-def verification_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-    field = "tests" if args.kind == "test" else "runtime_e2e"
+def gate_run(root: Path, project_root: Path, run_id: str, names: Sequence[str]) -> bool:
+    """Execute required gates; return True only if every selected gate passed."""
+    manifest = load_manifest(root, run_id)
+    require_open_run(manifest)
+    quality_gate_blockers(root, project_root, manifest["git"]["base_branch"])
+    all_passed = True
+    for gate in select_gates(root, names):
+        status = execute_gate(root, project_root, run_id, gate)
+        print(json.dumps({"name": gate["name"], "status": status}, sort_keys=True))
+        all_passed = all_passed and status == "pass"
+    return all_passed
+
+
+def gate_check(root: Path, project_root: Path, run_id: str) -> None:
+    manifest = load_manifest(root, run_id)
+    ensure_required_gates_current(manifest, root, project_root)
+
+
+def current_branch(project_root: Path) -> str | None:
+    return run_command("git", "branch", "--show-current", cwd=project_root)
+
+
+def specification_matches(project_root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    specification = manifest["context"].get("specification")
+    if not specification:
+        raise EvidenceError("no specification has been recorded for this run")
+    path = project_root / specification["path"]
+    if not path.is_file() or sha256_file(path) != specification["sha256"]:
+        raise EvidenceError(
+            "the specification changed after it was frozen; return to intake"
+        )
+    return dict(specification)
+
+
+def human_decision_for_visit(
+    manifest: dict[str, Any], kind: str, state: LifecycleState
+) -> dict[str, Any] | None:
+    for decision in reversed(manifest["human_decisions"]):
+        if (
+            decision.get("kind") == kind
+            and decision.get("state") == state.current_state
+            and decision.get("visit") == state.visit
+        ):
+            return dict(decision)
+    return None
+
+
+def enforce_transition(
+    manifest: dict[str, Any],
+    state: LifecycleState,
+    target: str,
+    reason: str | None,
+    root: Path,
+    project_root: Path,
+) -> None:
+    """Check the executed facts an edge requires. Raises when any is missing."""
+    current = state.current_state
+    resuming = current in SUSPENDED_STATES and target == state.resume_target
+    if resuming:
+        if current == ESCALATED:
+            ruling = human_decision_for_visit(manifest, "ruling", state)
+            if ruling is None or ruling.get("decision") != "resume":
+                raise EvidenceError(
+                    "leaving escalated requires a human ruling; use `asf run resume`"
+                )
+    else:
+        if target in (WAITING_USAGE, ESCALATED, ABANDONED) or (
+            (current, target) in FAILURE_EDGES
+        ):
+            if not reason:
+                raise EvidenceError(f"moving to {target} requires --reason")
+        blocked = NOT_IMPLEMENTED_EXITS.get((current, target))
+        if blocked:
+            raise EvidenceError(f"cannot leave {current} for {target}: {blocked}")
+        if current == "intake" and target == "awaiting-go":
+            specification_matches(project_root, manifest)
+        if current == "awaiting-go" and target == "planning":
+            specification = specification_matches(project_root, manifest)
+            go = human_decision_for_visit(manifest, "go", state)
+            if go is None or go.get("decision") != "approved":
+                raise EvidenceError(
+                    "planning requires a human go for this specification; the human "
+                    "runs `asf decision go`"
+                )
+            if go.get("specification_sha256") != specification["sha256"]:
+                raise EvidenceError("the human go was given for a different specification")
+        if current == "building" and target == "reviewing":
+            ensure_evidence_local(project_root)
+            ensure_required_gates_current(manifest, root, project_root)
+    if target == "building":
+        branch = current_branch(project_root)
+        if not branch or branch == manifest["git"].get("base_branch"):
+            raise EvidenceError("building requires a feature branch")
+
+
+def apply_transition_record(
+    manifest: dict[str, Any],
+    state: LifecycleState,
+    next_state: LifecycleState,
+    reason: str | None,
+    evidence: list[str],
+    root: Path,
+    project_root: Path,
+) -> None:
+    target = next_state.current_state
+    now = utc_now()
+    manifest["lifecycle"] = next_state.as_dict()
+    manifest["transitions"].append(
+        {
+            "from": state.current_state,
+            "to": target,
+            "reason": reason,
+            "evidence": evidence,
+            "head": git_head(project_root),
+            "recorded_at": now,
+        }
+    )
+    if target == "building":
+        manifest["git"]["branch"] = current_branch(project_root)
+    if target in TERMINAL_STATES:
+        manifest["ended_at"] = now
+    if target == "learning":
+        manifest["retrospective"] = {
+            "status": "pending",
+            "required_action": "invoke retrospect-it",
+            "recorded_at": now,
+        }
+    if state.current_state == "learning" and target == "closed":
+        lesson_ids = candidate_lessons_for_run(root, manifest["run_id"])
+        manifest["retrospective"] = {
+            "status": "complete",
+            "required_action": None,
+            "candidate_lessons_proposed": bool(lesson_ids),
+            "candidate_lesson_count": len(lesson_ids),
+            "candidate_lessons": lesson_ids,
+            "recorded_at": now,
+        }
+
+
+def transition_run(
+    root: Path,
+    project_root: Path,
+    run_id: str,
+    target: str,
+    reason: str | None = None,
+    evidence: Sequence[str] = (),
+    decision: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    reject_sensitive_text(reason, "reason")
+    references = list(evidence)
+
+    def transition(manifest: dict[str, Any]) -> None:
+        ensure_evidence_refs(manifest, references)
+        state = manifest_lifecycle(manifest)
+        try:
+            next_state = advance_lifecycle(state, target)
+        except LifecycleError as error:
+            raise EvidenceError(str(error)) from error
+        if decision is not None:
+            if (decision["state"], decision["visit"]) != (
+                state.current_state,
+                state.visit,
+            ):
+                raise EvidenceError("run state changed while awaiting confirmation")
+            manifest["human_decisions"].append(decision)
+        enforce_transition(manifest, state, target, reason, root, project_root)
+        apply_transition_record(
+            manifest, state, next_state, reason, references, root, project_root
+        )
+
+    updated = update_manifest(
+        root, run_id, transition, event_type="lifecycle.transitioned"
+    )
+    return dict(updated["lifecycle"])
+
+
+def resume_run(
+    root: Path, project_root: Path, run_id: str, reason: str | None
+) -> dict[str, Any]:
+    manifest = load_manifest(root, run_id)
+    state = manifest_lifecycle(manifest)
+    target = state.resume_target
+    if target is None:
+        raise EvidenceError(f"run is {state.current_state}; only suspended runs resume")
+    decision: dict[str, Any] | None = None
+    if state.current_state == ESCALATED:
+        reject_sensitive_text(reason, "reason")
+        escalation = manifest["transitions"][-1].get("reason")
+        try:
+            provenance = confirm_human(
+                f"Human ruling for run {run_id}: resume from escalated to {target}.\n"
+                f"Escalation reason: {escalation}"
+            )
+        except HumanConfirmationError as error:
+            raise EvidenceError(str(error)) from error
+        decision = {
+            "kind": "ruling",
+            "decision": "resume",
+            "state": state.current_state,
+            "visit": state.visit,
+            "resume_to": target,
+            "reason": reason,
+            "recorded_at": utc_now(),
+            **provenance,
+        }
+    return transition_run(
+        root, project_root, run_id, target, reason, decision=decision
+    )
+
+
+def spec_record(root: Path, project_root: Path, run_id: str, path_value: str) -> str:
+    source = Path(path_value)
+    source = (source if source.is_absolute() else project_root / source).resolve()
+    try:
+        relative = source.relative_to(project_root).as_posix()
+    except ValueError as error:
+        raise EvidenceError("the specification must be inside the project") from error
+    if relative.startswith(".adlc/evidence/") or not source.is_file():
+        raise EvidenceError("the specification must be a regular project file")
+    safe_attachment(source, source.name)
+    digest = sha256_file(source)
 
     def record(manifest: dict[str, Any]) -> None:
-        ensure_evidence_refs(manifest, args.evidence)
-        manifest["verification"][field].append(
+        state = manifest_lifecycle(manifest)
+        if state.current_state != "intake":
+            raise EvidenceError("the specification can only be recorded during intake")
+        manifest["context"]["specification"] = {
+            "path": relative,
+            "sha256": digest,
+            "recorded_at": utc_now(),
+        }
+
+    update_manifest(root, run_id, record, event_type="specification.recorded")
+    return digest
+
+
+def decision_go(root: Path, project_root: Path, run_id: str) -> None:
+    manifest = load_manifest(root, run_id)
+    state = manifest_lifecycle(manifest)
+    if state.current_state != "awaiting-go":
+        raise EvidenceError("a go decision can only be given in awaiting-go")
+    specification = specification_matches(project_root, manifest)
+    try:
+        provenance = confirm_human(
+            f"Human go for run {run_id}.\n"
+            f"Specification: {specification['path']}\n"
+            f"sha256: {specification['sha256']}"
+        )
+    except HumanConfirmationError as error:
+        raise EvidenceError(str(error)) from error
+
+    def record(current: dict[str, Any]) -> None:
+        now_state = manifest_lifecycle(current)
+        if (now_state.current_state, now_state.visit) != (
+            state.current_state,
+            state.visit,
+        ) or specification_matches(project_root, current) != specification:
+            raise EvidenceError("run state changed while awaiting confirmation")
+        current["human_decisions"].append(
             {
-                "name": args.name,
-                "status": args.status,
-                "evidence": args.evidence,
+                "kind": "go",
+                "decision": "approved",
+                "state": state.current_state,
+                "visit": state.visit,
+                "specification_path": specification["path"],
+                "specification_sha256": specification["sha256"],
+                "recorded_at": utc_now(),
+                **provenance,
+            }
+        )
+
+    update_manifest(root, run_id, record, event_type="human-decision.recorded")
+
+
+def record_risk_assessment(
+    root: Path, project_root: Path, run_id: str, assessment: dict[str, Any]
+) -> None:
+    state = repository_state(project_root)
+
+    def record(manifest: dict[str, Any]) -> None:
+        require_open_run(manifest)
+        manifest["risk_assessments"].append(
+            {
+                **assessment,
+                "source": "asf-computed",
+                "head": state["head"],
+                "working_tree_fingerprint": state["working_tree_fingerprint"],
                 "recorded_at": utc_now(),
             }
         )
 
-    update_manifest(root, args.run_id, record, event_type="verification.recorded")
+    update_manifest(root, run_id, record, event_type="risk.assessed")
+
+
+def show_command(args: argparse.Namespace) -> None:
+    manifest = load_manifest(Path(args.root).resolve(), args.run_id)
+    print(json.dumps(manifest["lifecycle"], indent=2, sort_keys=True))
+
+
+def validate_command(args: argparse.Namespace) -> None:
+    root = Path(args.root).resolve()
+    manifest = load_manifest(root, args.run_id)
+    verify_ledger(root, args.run_id, manifest)
+    print(f"valid run: {args.run_id}")
 
 
 def unverified_command(args: argparse.Namespace) -> None:
@@ -1468,50 +1601,6 @@ def unverified_command(args: argparse.Namespace) -> None:
         )
 
     update_manifest(root, args.run_id, record, event_type="verification.unverified")
-
-
-def ci_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-
-    def record(manifest: dict[str, Any]) -> None:
-        ensure_evidence_refs(manifest, args.evidence)
-        manifest["verification"]["ci"] = {
-            "status": args.status,
-            "workflow_run": args.workflow_run,
-            "evidence": args.evidence,
-            "recorded_at": utc_now(),
-        }
-
-    update_manifest(root, args.run_id, record, event_type="ci.recorded")
-
-
-def decision_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-
-    def record(manifest: dict[str, Any]) -> None:
-        ensure_evidence_refs(manifest, args.evidence)
-        if has_lifecycle(manifest):
-            current = lifecycle_from_dict(manifest["lifecycle"]).current_stage
-            expected = {
-                "specification": "human-specification-approval",
-                "implementation": "remediation",
-                "merge": "human-review",
-            }.get(args.gate)
-            if expected and current != expected:
-                raise EvidenceError(
-                    f"{args.gate} decision is invalid during lifecycle stage {current}"
-                )
-        manifest["human_decisions"].append(
-            {
-                "gate": args.gate,
-                "decision": args.decision,
-                "actor": "human",
-                "evidence": args.evidence,
-                "recorded_at": utc_now(),
-            }
-        )
-
-    update_manifest(root, args.run_id, record, event_type="human-decision.recorded")
 
 
 def failure_command(args: argparse.Namespace) -> None:
@@ -1535,229 +1624,24 @@ def failure_command(args: argparse.Namespace) -> None:
     update_manifest(root, args.run_id, record, event_type="failure.recorded")
 
 
-def close_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-
-    def close(manifest: dict[str, Any]) -> None:
-        if manifest["ended_at"] is not None:
-            raise EvidenceError("run is already closed")
-        if has_lifecycle(manifest):
-            try:
-                state = lifecycle_from_dict(manifest["lifecycle"])
-                enforce_transition(
-                    manifest,
-                    state.current_stage,
-                    "run-closure",
-                    "pass",
-                    root,
-                    Path.cwd(),
-                )
-                manifest["lifecycle"] = advance_lifecycle(
-                    state, "run-closure"
-                ).as_dict()
-                manifest["stages"]["merge"] = {
-                    "status": "pass",
-                    "evidence": manifest["stages"]["merge"].get("evidence", []),
-                    "recorded_at": utc_now(),
-                }
-            except LifecycleError as error:
-                raise EvidenceError(str(error)) from error
-        manifest["ended_at"] = utc_now()
-        manifest["retrospective"] = {
-            "status": "pending",
-            "required_action": "invoke retrospect-it",
-            "recorded_at": utc_now(),
-        }
-
-    update_manifest(root, args.run_id, close, event_type="run.closed")
-
-
-def publish_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-    project_root = Path.cwd().resolve()
-    manifest = load_manifest(root, args.run_id)
-    if manifest["adlc"]["version"] != EXPECTED_ADLC_VERSION:
-        raise EvidenceError("publication automation requires an ADLC V0.6 run")
-    state = lifecycle_from_dict(manifest["lifecycle"])
-    if state.current_stage != "independent-testing":
-        raise EvidenceError("publication requires the independent-testing stage")
-    if manifest["stages"]["test-it"]["status"] != "pass":
-        raise EvidenceError("publication requires passing independent testing")
-    try:
-        ensure_evidence_local(project_root)
-        ensure_required_gates_current(manifest, root, project_root)
-    except EvidenceError as error:
-        error_message = str(error)
-
-        def record_blocker(value: dict[str, Any]) -> None:
-            value["git"]["publication_blocker"] = {
-                "message": error_message,
-                "recorded_at": utc_now(),
-            }
-
-        update_manifest(
-            root, args.run_id, record_blocker, event_type="publication.blocked"
+def candidate_lessons_for_run(root: Path, run_id: str) -> list[str]:
+    lessons_root = root / "evidence" / "lessons"
+    if not lessons_root.is_dir():
+        return []
+    lesson_ids: list[str] = []
+    for candidate_path in sorted(lessons_root.glob("*/candidate.json")):
+        candidate = load_json(candidate_path)
+        support = require_list(
+            candidate.get("supporting_evidence"), "candidate.supporting_evidence"
         )
-        raise
-    passed_checks = [
-        item["name"]
-        for field in ("tests", "quality_gates", "runtime_e2e")
-        for item in manifest["verification"][field]
-        if item.get("status") == "pass"
-    ]
-    verification_summary = (
-        "Passed: " + ", ".join(dict.fromkeys(passed_checks))
-        if passed_checks
-        else "Independent testing recorded as passed."
-    )
-    def record_pushed(remote: str, branch: str, commit: str) -> None:
-        def record(value: dict[str, Any]) -> None:
-            current = lifecycle_from_dict(value["lifecycle"])
-            if current.current_stage != "independent-testing":
-                raise EvidenceError("lifecycle changed during publication")
-            value["git"]["origin"] = sanitized_repository_url(remote)
-            value["git"]["publication"] = {
-                "remote": "origin",
-                "branch": branch,
-                "commit": commit,
-            }
-            value["git"].pop("publication_blocker", None)
-            value["project"]["repository"] = sanitized_repository_url(remote)
-
-        update_manifest(root, args.run_id, record, event_type="publication.pushed")
-
-    try:
-        config = load_config(root)
-        result = publish_feature(
-            project_root,
-            config,
-            verification_summary=verification_summary,
-            pr_title=selected_pr_title(manifest, root, project_root),
-            on_pushed=record_pushed,
-        )
-    except (ConfigError, GitOpsError) as error:
-        error_message = str(error)
-
-        def record_blocker(value: dict[str, Any]) -> None:
-            value["git"]["publication_blocker"] = {
-                "message": error_message,
-                "recorded_at": utc_now(),
-            }
-
-        update_manifest(
-            root, args.run_id, record_blocker, event_type="publication.blocked"
-        )
-        raise EvidenceError(str(error)) from error
-
-    def record(value: dict[str, Any]) -> None:
-        current = lifecycle_from_dict(value["lifecycle"])
-        if current.current_stage != "independent-testing":
-            raise EvidenceError("lifecycle changed during publication")
-        value["git"].pop("publication_blocker", None)
-        value["git"]["pull_request"] = {
-            "number": result.pull_request_number,
-            "url": result.pull_request_url,
-        }
-        value["project"]["repository"] = sanitized_repository_url(result.remote)
-        value["stages"]["test-it"] = {
-            "status": "pass",
-            "evidence": value["stages"]["test-it"].get("evidence", []),
-            "recorded_at": utc_now(),
-        }
-        value["lifecycle"] = advance_lifecycle(current, "pull-request").as_dict()
-
-    update_manifest(root, args.run_id, record, event_type="publication.completed")
-    print(
-        json.dumps(
-            {
-                "remote": "origin",
-                "branch": result.branch,
-                "commit": result.commit,
-                "pull_request_number": result.pull_request_number,
-                "pull_request_url": result.pull_request_url,
-            },
-            sort_keys=True,
-        )
-    )
-
-
-def merge_context_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-    if args.pull_request_url:
-        validate_reference_uri(args.pull_request_url)
-
-    def record(manifest: dict[str, Any]) -> None:
-        if has_lifecycle(manifest):
-            current = lifecycle_from_dict(manifest["lifecycle"]).current_stage
-            if args.pull_request_url and current != "pull-request":
-                raise EvidenceError(
-                    "pull request context requires the pull-request stage"
-                )
-            if args.status == "merged":
-                if current != "merge":
-                    raise EvidenceError(
-                        "merge can only be recorded during the merge stage"
-                    )
-                if manifest["verification"]["ci"]["status"] != "pass":
-                    raise EvidenceError("merge requires passing CI")
-                if latest_decision(manifest, "merge") != "approved":
-                    raise EvidenceError("merge requires human review approval")
-        if args.pull_request_number is not None or args.pull_request_url is not None:
-            manifest["git"]["pull_request"] = {
-                "number": args.pull_request_number,
-                "url": args.pull_request_url,
-            }
-        manifest["git"]["merge_status"] = args.status
-        if args.final_commit and args.final_commit not in manifest["git"]["commits"]:
-            manifest["git"]["commits"].append(args.final_commit)
-
-    update_manifest(root, args.run_id, record, event_type="git-context.recorded")
-
-
-def validate_artifacts(root: Path, run_id: str, manifest: dict[str, Any]) -> None:
-    directory = run_directory(root, run_id)
-    for artifact in manifest["artifacts"]:
-        if artifact["type"] in {"reference", "repository"}:
-            continue
-        path = directory / artifact["path"]
-        if not path.is_file():
-            raise EvidenceError(f"missing evidence: {artifact['path']}")
-        if sha256_file(path) != artifact["sha256"]:
-            raise EvidenceError(f"evidence hash mismatch: {artifact['path']}")
-
-
-def validate_events(root: Path, run_id: str, manifest: dict[str, Any]) -> None:
-    previous_hash: str | None = None
-    for sequence in range(1, manifest["revision"] + 1):
-        path = event_path(root, run_id, sequence)
-        event = load_json(path)
-        if event.get("schema_version") != EVENT_SCHEMA_VERSION:
-            raise EvidenceError(f"unsupported event schema: {path.name}")
-        if event.get("run_id") != run_id or event.get("sequence") != sequence:
-            raise EvidenceError(f"event identity mismatch: {path.name}")
-        if event.get("previous_event_sha256") != previous_hash:
-            raise EvidenceError(f"event chain mismatch: {path.name}")
-        require_list(event.get("changes"), f"{path.name}.changes")
-        previous_hash = sha256_file(path)
-    extras = list(
-        (run_directory(root, run_id) / "events").glob(
-            f"event-{manifest['revision'] + 1:04d}.json"
-        )
-    )
-    if extras:
-        raise EvidenceError("event journal extends beyond manifest revision")
-    final_event = load_json(event_path(root, run_id, manifest["revision"]))
-    if final_event.get("manifest_sha256") != json_sha256(manifest):
-        raise EvidenceError("current manifest does not match the final event")
-
-
-def validate_command(args: argparse.Namespace) -> None:
-    root = Path(args.root).resolve()
-    manifest = load_manifest(root, args.run_id)
-    validate_artifacts(root, args.run_id, manifest)
-    if has_lifecycle(manifest):
-        validate_events(root, args.run_id, manifest)
-    print(f"valid run: {args.run_id}")
+        if any(
+            isinstance(item, dict) and item.get("run_id") == run_id
+            for item in support
+        ):
+            lesson_id = candidate.get("lesson_id")
+            if isinstance(lesson_id, str):
+                lesson_ids.append(lesson_id)
+    return lesson_ids
 
 
 def supporting_evidence(root: Path, references: list[str]) -> list[dict[str, Any]]:
@@ -1792,9 +1676,12 @@ def lesson_create_command(args: argparse.Namespace) -> None:
     reject_sensitive_text(args.why, "lesson rationale")
     for reference in args.support:
         run_id = reference.split(":", 1)[0]
-        manifest = load_manifest(root, run_id)
-        if manifest["ended_at"] is None:
-            raise EvidenceError("candidate lessons require evidence from closed runs")
+        state = manifest_lifecycle(load_manifest(root, run_id))
+        if state.current_state not in LESSON_SOURCE_STATES:
+            raise EvidenceError(
+                "candidate lessons require evidence from runs in learning, closed "
+                "or abandoned"
+            )
     candidate = {
         "schema_version": SCHEMA_VERSION,
         "lesson_id": args.lesson_id,
@@ -1821,6 +1708,13 @@ def lesson_status_command(args: argparse.Namespace) -> None:
     if candidate.get("status") != "proposed":
         raise EvidenceError("candidate lesson is malformed")
     support = supporting_evidence(root, [args.decision_evidence])[0]
+    try:
+        provenance = confirm_human(
+            f"Human decision: mark lesson {args.lesson_id} as {args.status}.\n"
+            f"Reason: {args.reason}"
+        )
+    except HumanConfirmationError as error:
+        raise EvidenceError(str(error)) from error
     status_directory = candidate_path.parent / "status"
     sequence = len(list(status_directory.glob("*.json"))) + 1
     record = {
@@ -1831,6 +1725,7 @@ def lesson_status_command(args: argparse.Namespace) -> None:
         "human_decision_evidence": support,
         "recorded_at": utc_now(),
         "automatically_applied": False,
+        **provenance,
     }
     write_json_new(
         status_directory / f"{sequence:04d}-{args.status}.json",
@@ -1839,206 +1734,14 @@ def lesson_status_command(args: argparse.Namespace) -> None:
     )
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", default=".adlc", help="ADLC evidence root")
-    subparsers = parser.add_subparsers(dest="command", required=True)
-
-    create = subparsers.add_parser("create", help="create an evidence run")
-    create.add_argument("--run-id")
-    create.add_argument("--project")
-    create.add_argument(
-        "--adlc-version",
-        help="compatibility assertion; the canonical version comes from .adlc/VERSION",
-    )
-    create.add_argument("--base-branch")
-    create.add_argument("--harness")
-    create.add_argument("--model")
-    create.add_argument("--request-file")
-    create.set_defaults(handler=create_run)
-
-    attach = subparsers.add_parser("attach", help="attach immutable raw evidence")
-    attach.add_argument("run_id")
-    attach.add_argument("category", choices=RAW_CATEGORIES)
-    attach.add_argument("file")
-    attach.add_argument("--name")
-    attach.set_defaults(handler=attach_command)
-
-    identify = subparsers.add_parser(
-        "identify", help="register a committed repository file without copying it"
-    )
-    identify.add_argument("run_id")
-    identify.add_argument("category", choices=RAW_CATEGORIES)
-    identify.add_argument("file")
-    identify.set_defaults(handler=identify_command)
-
-    derived = subparsers.add_parser(
-        "derive", help="store derived evidence with raw support"
-    )
-    derived.add_argument("run_id")
-    derived.add_argument("category", choices=DERIVED_CATEGORIES)
-    derived.add_argument("file")
-    derived.add_argument("--name")
-    derived.add_argument("--support", action="append", required=True)
-    derived.set_defaults(handler=derived_command)
-
-    reference = subparsers.add_parser("reference", help="record external evidence")
-    reference.add_argument("run_id")
-    reference.add_argument("category", choices=RAW_CATEGORIES)
-    reference.add_argument("uri")
-    reference.add_argument("--description", required=True)
-    reference.set_defaults(handler=reference_command)
-
-    stage = subparsers.add_parser("stage", help="record a stage outcome")
-    stage.add_argument("run_id")
-    stage.add_argument("stage", choices=STAGES)
-    stage.add_argument("status", choices=OUTCOMES)
-    stage.add_argument("--evidence", action="append", default=[])
-    stage.set_defaults(handler=stage_command)
-
-    lifecycle = subparsers.add_parser(
-        "lifecycle", help="show current and permitted lifecycle stages"
-    )
-    lifecycle.add_argument("run_id")
-    lifecycle.set_defaults(handler=lifecycle_command)
-
-    transition = subparsers.add_parser(
-        "transition", help="record one stage outcome and advance atomically"
-    )
-    transition.add_argument("run_id")
-    transition.add_argument("target", choices=LIFECYCLE_STAGES)
-    transition.add_argument(
-        "outcome", choices=("pass", "fail", "incomplete", "blocked")
-    )
-    transition.add_argument("--evidence", action="append", default=[])
-    transition.set_defaults(handler=transition_command)
-
-    publish = subparsers.add_parser(
-        "publish", help="push a verified feature branch and create its pull request"
-    )
-    publish.add_argument("run_id")
-    publish.set_defaults(handler=publish_command)
-
-    specification = subparsers.add_parser(
-        "specification", help="record the approved specification reference"
-    )
-    specification.add_argument("run_id")
-    specification.add_argument("evidence")
-    specification.set_defaults(handler=specification_command)
-
-    gate = subparsers.add_parser("gate", help="record a quality-gate result")
-    gate.add_argument("run_id")
-    gate.add_argument("name")
-    gate.add_argument("status", choices=("pass", "fail", "incomplete"))
-    gate.add_argument("--evidence", action="append", default=[])
-    gate.set_defaults(handler=gate_command)
-
-    gate_run = subparsers.add_parser(
-        "gate-run", help="execute and record a required deterministic quality gate"
-    )
-    gate_run.add_argument("run_id")
-    gate_run.add_argument("name")
-    gate_run.set_defaults(handler=gate_run_command)
-
-    verification = subparsers.add_parser(
-        "verification", help="record a test or runtime result"
-    )
-    verification.add_argument("run_id")
-    verification.add_argument("kind", choices=("test", "runtime-e2e"))
-    verification.add_argument("name")
-    verification.add_argument("status", choices=("pass", "fail", "incomplete"))
-    verification.add_argument("--evidence", action="append", default=[])
-    verification.set_defaults(handler=verification_command)
-
-    unverified = subparsers.add_parser(
-        "unverified", help="record an unverified acceptance criterion"
-    )
-    unverified.add_argument("run_id")
-    unverified.add_argument("criterion")
-    unverified.add_argument("--reason", required=True)
-    unverified.set_defaults(handler=unverified_command)
-
-    ci_result = subparsers.add_parser("ci", help="record a CI result")
-    ci_result.add_argument("run_id")
-    ci_result.add_argument("status", choices=("pass", "fail", "incomplete"))
-    ci_result.add_argument("--workflow-run")
-    ci_result.add_argument("--evidence", action="append", default=[])
-    ci_result.set_defaults(handler=ci_command)
-
-    decision = subparsers.add_parser("decision", help="record a human decision")
-    decision.add_argument("run_id")
-    decision.add_argument(
-        "gate",
-        choices=(
-            "specification",
-            "implementation",
-            "merge",
-            "lesson",
-            "quality-gate",
-        ),
-    )
-    decision.add_argument("decision", choices=("approved", "rejected", "pending"))
-    decision.add_argument("--evidence", action="append", default=[])
-    decision.set_defaults(handler=decision_command)
-
-    failure = subparsers.add_parser("failure", help="record a failure or intervention")
-    failure.add_argument("run_id")
-    failure.add_argument("--summary", required=True)
-    failure.add_argument("--intervention")
-    failure.add_argument("--retry", action="store_true")
-    failure.add_argument("--deviation", action="store_true")
-    failure.add_argument("--evidence", action="append", default=[])
-    failure.set_defaults(handler=failure_command)
-
-    close = subparsers.add_parser("close", help="close a run")
-    close.add_argument("run_id")
-    close.set_defaults(handler=close_command)
-
-    merge_context = subparsers.add_parser(
-        "merge-context", help="record pull request and merge context"
-    )
-    merge_context.add_argument("run_id")
-    merge_context.add_argument("status", choices=("not_merged", "merged"))
-    merge_context.add_argument("--pull-request-number", type=int)
-    merge_context.add_argument("--pull-request-url")
-    merge_context.add_argument("--final-commit")
-    merge_context.set_defaults(handler=merge_context_command)
-
-    validate = subparsers.add_parser("validate", help="validate a run and raw hashes")
-    validate.add_argument("run_id")
-    validate.set_defaults(handler=validate_command)
-
-    lesson = subparsers.add_parser("lesson-create", help="propose a candidate lesson")
-    lesson.add_argument("lesson_id")
-    lesson.add_argument("--observation", required=True)
-    lesson.add_argument("--support", action="append", required=True)
-    lesson.add_argument("--why", required=True)
-    lesson.add_argument("--target", choices=LESSON_TARGETS, required=True)
-    lesson.set_defaults(handler=lesson_create_command)
-
-    lesson_status = subparsers.add_parser(
-        "lesson-status", help="append a human lesson decision"
-    )
-    lesson_status.add_argument("lesson_id")
-    lesson_status.add_argument(
-        "status",
-        choices=tuple(status for status in LESSON_STATUSES if status != "proposed"),
-    )
-    lesson_status.add_argument("--decision-evidence", required=True)
-    lesson_status.add_argument("--reason", required=True)
-    lesson_status.set_defaults(handler=lesson_status_command)
-    return parser
-
-
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    try:
-        args.handler(args)
-    except EvidenceError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-    return 0
+    del argv
+    print(
+        "error: evidence.py is a library; run state is written only by `asf` "
+        "(see `asf --help`)",
+        file=sys.stderr,
+    )
+    return 2
 
 
 if __name__ == "__main__":

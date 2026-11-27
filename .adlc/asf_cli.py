@@ -1,0 +1,326 @@
+"""The ``asf`` command line: the only writer of ASF run state.
+
+Commands that already have a hardened implementation are wired to it. Commands
+whose implementation belongs to a later delivery step exit non-zero with
+"not implemented (step N)" so that nothing passes silently.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+
+import evidence
+from adlc_config import ConfigError, load_config
+from evidence import EvidenceError
+from lifecycle import STATES
+from risk import RiskError, compute_tier
+
+EXIT_ERROR = 2
+EXIT_FAILED = 1
+EXIT_NOT_IMPLEMENTED = 3
+
+NOT_IMPLEMENTED: dict[tuple[str, ...], int] = {
+    ("review", "record"): 2,
+    ("land",): 2,
+    ("holdout", "seal"): 3,
+    ("audit",): 4,
+    ("eval",): 7,
+}
+
+
+def project_root_for(value: str | None) -> Path:
+    if value:
+        return Path(value).resolve()
+    try:
+        top = subprocess.run(
+            ("git", "rev-parse", "--show-toplevel"),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return Path.cwd().resolve()
+    return Path(top).resolve()
+
+
+def _root(args: argparse.Namespace) -> Path:
+    return Path(args.root).resolve()
+
+
+def run_new(args: argparse.Namespace) -> int:
+    evidence.create_run(args)
+    return 0
+
+
+def run_show(args: argparse.Namespace) -> int:
+    evidence.show_command(args)
+    return 0
+
+
+def run_validate(args: argparse.Namespace) -> int:
+    evidence.validate_command(args)
+    return 0
+
+
+def run_transition(args: argparse.Namespace) -> int:
+    lifecycle = evidence.transition_run(
+        _root(args), Path.cwd(), args.run_id, args.target, args.reason, args.evidence
+    )
+    print(json.dumps(lifecycle, indent=2, sort_keys=True))
+    return 0
+
+
+def run_resume(args: argparse.Namespace) -> int:
+    lifecycle = evidence.resume_run(_root(args), Path.cwd(), args.run_id, args.reason)
+    print(json.dumps(lifecycle, indent=2, sort_keys=True))
+    return 0
+
+
+def spec_record(args: argparse.Namespace) -> int:
+    digest = evidence.spec_record(_root(args), Path.cwd(), args.run_id, args.path)
+    print(digest)
+    return 0
+
+
+def decision_go(args: argparse.Namespace) -> int:
+    evidence.decision_go(_root(args), Path.cwd(), args.run_id)
+    print("go recorded")
+    return 0
+
+
+def gate_run(args: argparse.Namespace) -> int:
+    passed = evidence.gate_run(_root(args), Path.cwd(), args.run_id, args.names)
+    return 0 if passed else EXIT_FAILED
+
+
+def gate_check(args: argparse.Namespace) -> int:
+    evidence.gate_check(_root(args), Path.cwd(), args.run_id)
+    print("all required gates executed, passed and fresh")
+    return 0
+
+
+def tier(args: argparse.Namespace) -> int:
+    root = _root(args)
+    try:
+        config = load_config(root)
+        assessment, inputs = compute_tier(
+            Path.cwd(), config.base_branch, config.repository_visibility, args.label
+        )
+    except (ConfigError, RiskError) as error:
+        raise EvidenceError(f"risk tier cannot be computed: {error}") from error
+    result = {**assessment.as_dict(), "inputs": inputs}
+    if args.run_id:
+        evidence.record_risk_assessment(root, Path.cwd(), args.run_id, result)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
+def _wrap(handler: Callable[[argparse.Namespace], None]) -> Callable[
+    [argparse.Namespace], int
+]:
+    def run(args: argparse.Namespace) -> int:
+        handler(args)
+        return 0
+
+    return run
+
+
+def not_implemented(command: tuple[str, ...]) -> Callable[[argparse.Namespace], int]:
+    step = NOT_IMPLEMENTED[command]
+
+    def run(args: argparse.Namespace) -> int:
+        del args
+        print(
+            f"error: asf {' '.join(command)} is not implemented (step {step})",
+            file=sys.stderr,
+        )
+        return EXIT_NOT_IMPLEMENTED
+
+    return run
+
+
+def _stub(subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+          command: tuple[str, ...], help_text: str) -> None:
+    parser = subparsers.add_parser(command[-1], help=f"{help_text} (not implemented)")
+    parser.add_argument("arguments", nargs=argparse.REMAINDER)
+    parser.set_defaults(handler=not_implemented(command))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="asf", description=__doc__)
+    parser.add_argument(
+        "--project-root", help="project root (default: Git top level of the cwd)"
+    )
+    parser.add_argument("--root", default=".adlc", help="ASF core and evidence root")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    run = commands.add_parser("run", help="create and move runs")
+    run_commands = run.add_subparsers(dest="run_command", required=True)
+    new = run_commands.add_parser("new", help="create a run (state: intake)")
+    new.add_argument("--run-id")
+    new.add_argument("--project")
+    new.add_argument("--harness")
+    new.add_argument("--model")
+    new.add_argument("--request-file", required=True)
+    new.set_defaults(handler=run_new)
+    show = run_commands.add_parser("show", help="show the run state")
+    show.add_argument("run_id")
+    show.set_defaults(handler=run_show)
+    validate = run_commands.add_parser("validate", help="validate ledger and hashes")
+    validate.add_argument("run_id")
+    validate.set_defaults(handler=run_validate)
+    transition = run_commands.add_parser(
+        "transition", help="take one state-machine edge (guarded by executed facts)"
+    )
+    transition.add_argument("run_id")
+    transition.add_argument("target", choices=STATES)
+    transition.add_argument("--reason")
+    transition.add_argument("--evidence", action="append", default=[])
+    transition.set_defaults(handler=run_transition)
+    resume = run_commands.add_parser(
+        "resume", help="return from waiting-usage or escalated to the prior state"
+    )
+    resume.add_argument("run_id")
+    resume.add_argument("--reason")
+    resume.set_defaults(handler=run_resume)
+
+    spec = commands.add_parser("spec", help="specification facts")
+    spec_commands = spec.add_subparsers(dest="spec_command", required=True)
+    spec_rec = spec_commands.add_parser("record", help="freeze the spec path and hash")
+    spec_rec.add_argument("run_id")
+    spec_rec.add_argument("path")
+    spec_rec.set_defaults(handler=spec_record)
+
+    decision = commands.add_parser("decision", help="human decisions (interactive)")
+    decision_commands = decision.add_subparsers(dest="decision_command", required=True)
+    go = decision_commands.add_parser("go", help="the human go for a frozen spec")
+    go.add_argument("run_id")
+    go.set_defaults(handler=decision_go)
+
+    gate = commands.add_parser("gate", help="executed quality gates")
+    gate_commands = gate.add_subparsers(dest="gate_command", required=True)
+    gate_exec = gate_commands.add_parser(
+        "run", help="execute required gates (all when no name is given)"
+    )
+    gate_exec.add_argument("run_id")
+    gate_exec.add_argument("names", nargs="*")
+    gate_exec.set_defaults(handler=gate_run)
+    check = gate_commands.add_parser(
+        "check", help="fail unless every required gate passed for this HEAD and tree"
+    )
+    check.add_argument("run_id")
+    check.set_defaults(handler=gate_check)
+
+    tier_parser = commands.add_parser(
+        "tier", help="compute the risk tier from changed paths, labels and target"
+    )
+    tier_parser.add_argument(
+        "--label", action="append", default=[], help="label (can only raise the tier)"
+    )
+    tier_parser.add_argument("--run-id", help="also record the assessment in a run")
+    tier_parser.set_defaults(handler=tier)
+
+    evidence_parser = commands.add_parser("evidence", help="attach run evidence")
+    evidence_commands = evidence_parser.add_subparsers(
+        dest="evidence_command", required=True
+    )
+    attach = evidence_commands.add_parser("attach", help="attach immutable raw evidence")
+    attach.add_argument("run_id")
+    attach.add_argument("category", choices=evidence.RAW_CATEGORIES)
+    attach.add_argument("file")
+    attach.add_argument("--name")
+    attach.set_defaults(handler=_wrap(evidence.attach_command))
+    identify = evidence_commands.add_parser(
+        "identify", help="register a committed repository file without copying it"
+    )
+    identify.add_argument("run_id")
+    identify.add_argument("category", choices=evidence.RAW_CATEGORIES)
+    identify.add_argument("file")
+    identify.set_defaults(handler=_wrap(evidence.identify_command))
+    derive = evidence_commands.add_parser(
+        "derive", help="store derived evidence with raw support"
+    )
+    derive.add_argument("run_id")
+    derive.add_argument("category", choices=evidence.DERIVED_CATEGORIES)
+    derive.add_argument("file")
+    derive.add_argument("--name")
+    derive.add_argument("--support", action="append", required=True)
+    derive.set_defaults(handler=_wrap(evidence.derived_command))
+    reference = evidence_commands.add_parser("reference", help="record an external reference")
+    reference.add_argument("run_id")
+    reference.add_argument("category", choices=evidence.RAW_CATEGORIES)
+    reference.add_argument("uri")
+    reference.add_argument("--description", required=True)
+    reference.set_defaults(handler=_wrap(evidence.reference_command))
+    unverified = evidence_commands.add_parser(
+        "unverified", help="record an unverified acceptance criterion"
+    )
+    unverified.add_argument("run_id")
+    unverified.add_argument("criterion")
+    unverified.add_argument("--reason", required=True)
+    unverified.set_defaults(handler=_wrap(evidence.unverified_command))
+    failure = evidence_commands.add_parser(
+        "failure", help="record a failure or intervention"
+    )
+    failure.add_argument("run_id")
+    failure.add_argument("--summary", required=True)
+    failure.add_argument("--intervention")
+    failure.add_argument("--retry", action="store_true")
+    failure.add_argument("--deviation", action="store_true")
+    failure.add_argument("--evidence", action="append", default=[])
+    failure.set_defaults(handler=_wrap(evidence.failure_command))
+
+    lesson = commands.add_parser("lesson", help="candidate lessons")
+    lesson_commands = lesson.add_subparsers(dest="lesson_command", required=True)
+    lesson_new = lesson_commands.add_parser("create", help="propose a candidate lesson")
+    lesson_new.add_argument("lesson_id")
+    lesson_new.add_argument("--observation", required=True)
+    lesson_new.add_argument("--support", action="append", required=True)
+    lesson_new.add_argument("--why", required=True)
+    lesson_new.add_argument("--target", choices=evidence.LESSON_TARGETS, required=True)
+    lesson_new.set_defaults(handler=_wrap(evidence.lesson_create_command))
+    lesson_status = lesson_commands.add_parser(
+        "status", help="record a human lesson decision (interactive)"
+    )
+    lesson_status.add_argument("lesson_id")
+    lesson_status.add_argument(
+        "status",
+        choices=tuple(item for item in evidence.LESSON_STATUSES if item != "proposed"),
+    )
+    lesson_status.add_argument("--decision-evidence", required=True)
+    lesson_status.add_argument("--reason", required=True)
+    lesson_status.set_defaults(handler=_wrap(evidence.lesson_status_command))
+
+    review = commands.add_parser("review", help="review-loop verdicts")
+    review_commands = review.add_subparsers(dest="review_command", required=True)
+    _stub(review_commands, ("review", "record"), "record a review verdict")
+    holdout = commands.add_parser("holdout", help="sealed holdout scenarios")
+    holdout_commands = holdout.add_subparsers(dest="holdout_command", required=True)
+    _stub(holdout_commands, ("holdout", "seal"), "seal holdout scenarios")
+    _stub(commands, ("eval",), "run the factory eval suite")
+    _stub(commands, ("land",), "land a change through its tier gates")
+    _stub(commands, ("audit",), "audit base-branch attestations")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    os.chdir(project_root_for(args.project_root))
+    try:
+        result: int = args.handler(args)
+    except EvidenceError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return EXIT_ERROR
+    return result
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

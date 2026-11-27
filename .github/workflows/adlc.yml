@@ -39,3 +39,10 @@ jobs:
           .adlc/preflight.py
           .adlc/adlc_config.py
           .adlc/gitops.py
+
+      - name: Type-check ASF core
+        run: >
+          uv run --project .adlc --frozen mypy
+          .adlc/asf_cli.py
+          .adlc/risk.py
+          .adlc/human.py
