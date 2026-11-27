@@ -187,16 +187,31 @@ def baseline_weakening(
 
 
 def base_refs_for(project_root: Path, base_branch: str) -> list[str]:
+    """Existing comparison bases: configured base (local and origin) and origin/HEAD.
+
+    The remote's default branch is included because the configured base branch
+    is itself part of the candidate change.
+    """
+    candidates = [f"refs/heads/{base_branch}", f"refs/remotes/origin/{base_branch}"]
+    remote_default = command_output(
+        project_root, "git", "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"
+    )
+    if remote_default:
+        candidates.append(remote_default)
     return [
         ref
-        for ref in (f"refs/heads/{base_branch}", f"refs/remotes/origin/{base_branch}")
+        for ref in dict.fromkeys(candidates)
         if command_succeeds(
             project_root, "git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"
         )
     ]
 
 
-CONDITIONAL_EXECUTION = re.compile(r"^\s*(?:-\s*)?(?:if|continue-on-error)\s*:", re.M)
+# Textual (not structural) detection of conditional or failure-tolerant
+# execution, including quoted keys, flow mappings and YAML merge keys.
+CONDITIONAL_EXECUTION = re.compile(
+    r"""(?:^|[\s{,])["']?(?:if|continue-on-error)["']?\s*:|<<\s*:""", re.M
+)
 
 
 def quality_gate_issues(
@@ -229,6 +244,13 @@ def quality_gate_issues(
         if not command_succeeds(
             project_root, "git", "cat-file", "-e", f"{ref}:{relative_baseline}"
         ):
+            problems.append(
+                issue(
+                    "quality-gate-baseline-unreadable",
+                    f"{ref} has no {relative_baseline}; commit the core to the base "
+                    "branch first (explicit first install)",
+                )
+            )
             continue
         base_text = command_output(
             project_root, "git", "show", f"{ref}:{relative_baseline}"
@@ -259,8 +281,9 @@ def quality_gate_issues(
         problems.append(
             issue(
                 "quality-gate-weakened",
-                f"{baseline.get('workflow')} uses `if:` or `continue-on-error:`; "
-                "required commands must run unconditionally and fail the job",
+                f"{baseline.get('workflow')} uses `if:`, `continue-on-error:` or a "
+                "YAML merge key; required commands must run unconditionally and "
+                "fail the job",
                 human_approval=True,
             )
         )

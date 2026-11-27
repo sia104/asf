@@ -240,10 +240,12 @@ def _ref_exists(project_root: Path, ref: str) -> bool:
 
 def base_refs(project_root: Path, base_branch: str) -> tuple[str, ...]:
     """Existing refs of the base branch: the published one and the local one."""
+    candidates = [f"refs/remotes/origin/{base_branch}", f"refs/heads/{base_branch}"]
+    remote_default = _git(project_root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    if remote_default.returncode == 0 and remote_default.stdout.strip():
+        candidates.append(remote_default.stdout.strip())
     refs = tuple(
-        ref
-        for ref in (f"refs/remotes/origin/{base_branch}", f"refs/heads/{base_branch}")
-        if _ref_exists(project_root, ref)
+        ref for ref in dict.fromkeys(candidates) if _ref_exists(project_root, ref)
     )
     if not refs:
         raise RiskError(f"base branch {base_branch!r} does not exist; tier unknown")
@@ -254,6 +256,12 @@ def changed_paths(project_root: Path, refs: Sequence[str]) -> tuple[str, ...]:
     """Paths changed against every base ref, including uncommitted work."""
     if not _ref_exists(project_root, "HEAD"):
         raise RiskError("HEAD does not exist; tier unknown")
+    hidden = hidden_index_flags(project_root)
+    if hidden:
+        raise RiskError(
+            "assume-unchanged or skip-worktree flags hide changes; tier unknown: "
+            + ", ".join(hidden[:5])
+        )
     paths: set[str] = set()
     for ref in refs:
         merge_base = _git_ok(project_root, "merge-base", ref, "HEAD").strip()
@@ -273,6 +281,17 @@ def changed_paths(project_root: Path, refs: Sequence[str]) -> tuple[str, ...]:
     untracked = _git_ok(project_root, "ls-files", "--others", "--exclude-standard", "-z")
     paths.update(filter(None, untracked.split("\0")))
     return tuple(sorted(paths))
+
+
+def hidden_index_flags(project_root: Path) -> list[str]:
+    """Tracked paths whose worktree changes Git is told to ignore."""
+    listing = _git_ok(project_root, "ls-files", "-v", "-z")
+    hidden: list[str] = []
+    for entry in filter(None, listing.split("\0")):
+        tag, _, path = entry.partition(" ")
+        if tag.islower() or tag.upper() == "S":
+            hidden.append(path)
+    return hidden
 
 
 def base_published_on_origin(project_root: Path, base_branch: str) -> bool:

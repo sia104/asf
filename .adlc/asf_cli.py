@@ -111,8 +111,16 @@ def tier(args: argparse.Namespace) -> int:
     root = _root(args)
     try:
         config = load_config(root)
+        base_branch = config.base_branch
+        if args.run_id:
+            recorded = evidence.load_run(root, args.run_id)["git"]["base_branch"]
+            if recorded != base_branch:
+                raise EvidenceError(
+                    f"configured base {base_branch!r} differs from the run's recorded "
+                    f"base {recorded!r}"
+                )
         assessment, inputs = compute_tier(
-            Path.cwd(), config.base_branch, config.repository_visibility, args.label
+            Path.cwd(), base_branch, config.repository_visibility, args.label
         )
     except (ConfigError, RiskError) as error:
         raise EvidenceError(f"risk tier cannot be computed: {error}") from error

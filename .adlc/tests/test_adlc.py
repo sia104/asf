@@ -465,10 +465,21 @@ def test_escalation_resumes_only_on_a_human_ruling(tmp_path: Path) -> None:
 
     status, output = asf_with_terminal(repo, "run", "resume", run_id)
     assert status == 0, output
+    assert "Escalation reason: bound hit" in output
     value = manifest(repo, run_id)
     assert value["lifecycle"]["current_state"] == "waiting-usage"
     assert value["human_decisions"][-1]["kind"] == "ruling"
     asf(repo, "run", "resume", run_id)
+    assert state_of(repo, run_id) == "awaiting-go"
+
+    # A usage pause inside an escalation keeps the original escalation reason.
+    asf(repo, "run", "transition", run_id, "escalated", "--reason", "protected path")
+    asf(repo, "run", "transition", run_id, "waiting-usage", "--reason", "limit again")
+    asf(repo, "run", "resume", run_id)
+    assert state_of(repo, run_id) == "escalated"
+    status, output = asf_with_terminal(repo, "run", "resume", run_id)
+    assert status == 0, output
+    assert "Escalation reason: protected path" in output
     assert state_of(repo, run_id) == "awaiting-go"
 
 
@@ -840,7 +851,14 @@ def test_weakened_quality_gates_block_preflight_runs_and_gates(tmp_path: Path) -
 
 @pytest.mark.parametrize(
     "mutation",
-    ["drop-workflow-command", "drop-fragment", "change-gate-command", "conditional-step"],
+    [
+        "drop-workflow-command",
+        "drop-fragment",
+        "change-gate-command",
+        "conditional-step",
+        "quoted-conditional-step",
+        "tolerated-failure",
+    ],
 )
 def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None:
     repo = make_repository(tmp_path, fast_gates=False)
@@ -853,17 +871,22 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
             encoding="utf-8",
         )
         code = "quality-gate-weakened"
-    elif mutation == "conditional-step":
+    elif mutation in ("conditional-step", "quoted-conditional-step", "tolerated-failure"):
+        injected = {
+            "conditional-step": "if: false",
+            "quoted-conditional-step": '"if": false',
+            "tolerated-failure": "continue-on-error: true",
+        }[mutation]
         workflow = repo / ".github" / "workflows" / "adlc.yml"
         text = workflow.read_text(encoding="utf-8")
         workflow.write_text(
             text.replace(
                 "      - name: Test ADLC\n",
-                "      - name: Test ADLC\n        if: false\n",
+                f"      - name: Test ADLC\n        {injected}\n",
             ),
             encoding="utf-8",
         )
-        assert "if: false" in workflow.read_text(encoding="utf-8")
+        assert injected in workflow.read_text(encoding="utf-8")
         code = "quality-gate-weakened"
     elif mutation == "drop-fragment":
         pyproject = repo / ".adlc" / "pyproject.toml"
@@ -1009,3 +1032,101 @@ def test_interrupted_update_is_recovered(tmp_path: Path) -> None:
     assert value["revision"] == after["revision"] + 1
     assert value["verification"]["unverified_acceptance_criteria"][-1]["criterion"] == "next"
     assert asf(repo, "run", "validate", run_id).returncode == 0
+
+
+def test_comparison_includes_the_remote_default_branch(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path, fast_gates=False)
+    command("git", "fetch", "origin", cwd=repo)
+    command(
+        "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master",
+        cwd=repo,
+    )
+    command("git", "switch", "-c", "feature/weaken", cwd=repo)
+    baseline_path = repo / ".adlc" / "quality-gates.json"
+    baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    baseline["required_commands"] = baseline["required_commands"][:1]
+    baseline["required_gates"] = baseline["required_gates"][:1]
+    baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
+    command("git", "commit", "-am", "weaken", cwd=repo)
+    command("git", "branch", "trunk", cwd=repo)  # a base chosen by the candidate
+
+    result = command(
+        sys.executable, ".adlc/preflight.py", "--base-branch", "trunk", cwd=repo, check=False
+    )
+    report = json.loads(result.stdout)
+    messages = [
+        item["message"]
+        for item in report["issues"]
+        if item["code"] == "quality-gate-baseline-weakened"
+    ]
+    assert any("refs/remotes/origin/master" in message for message in messages)
+    assert result.returncode == 2
+
+
+def test_base_without_a_baseline_requires_explicit_first_install(tmp_path: Path) -> None:
+    repo = tmp_path / "first-install"
+    repo.mkdir()
+    command("git", "init", "-b", "master", cwd=repo)
+    command("git", "config", "user.email", "asf@example.invalid", cwd=repo)
+    command("git", "config", "user.name", "ASF Test", cwd=repo)
+    (repo / "README.md").write_text("app\n", encoding="utf-8")
+    command("git", "add", ".", cwd=repo)
+    command("git", "commit", "-m", "app", cwd=repo)
+    command("git", "switch", "-c", "feature/install", cwd=repo)
+    shutil.copytree(
+        PROJECT_ROOT / ".adlc",
+        repo / ".adlc",
+        ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
+    )
+    result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+    report = json.loads(result.stdout)
+    assert "quality-gate-baseline-unreadable" in {item["code"] for item in report["issues"]}
+    assert result.returncode == 2
+
+
+def test_hidden_index_flags_block_gates_and_tier(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    command("git", "switch", "-c", "feature/hidden", cwd=repo)
+    command("git", "update-index", "--assume-unchanged", "AGENTS.md", cwd=repo)
+    (repo / "AGENTS.md").write_text("rewritten governance\n", encoding="utf-8")
+    for attempt in (("gate", "run", run_id), ("tier",)):
+        result = asf(repo, *attempt, check=False)
+        assert result.returncode == 2
+        assert "assume-unchanged or skip-worktree" in result.stderr
+
+
+def test_gates_require_a_commit_at_head(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    command("git", "switch", "--orphan", "feature/unborn", cwd=repo)
+    result = asf(repo, "gate", "run", run_id, check=False)
+    assert result.returncode == 2
+    assert gate_records(repo, run_id) == []
+
+
+def test_lessons_reject_support_from_a_damaged_run(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    asf(repo, "run", "transition", run_id, "abandoned", "--reason", "done")
+    path = repo / ".adlc" / "evidence" / "runs" / run_id / "manifest.json"
+    edited = json.loads(path.read_text(encoding="utf-8"))
+    edited["project"]["name"] = "tampered"
+    path.write_text(json.dumps(edited), encoding="utf-8")
+    result = asf(
+        repo,
+        "lesson",
+        "create",
+        "from-damaged",
+        "--observation",
+        "o",
+        "--support",
+        f"{run_id}:raw/inputs/original-request.txt",
+        "--why",
+        "w",
+        "--target",
+        "no-action",
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "does not match the final event" in result.stderr

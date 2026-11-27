@@ -394,7 +394,22 @@ def working_tree_fingerprint(project_root: Path) -> str:
     return digest.hexdigest()
 
 
+def ensure_no_hidden_changes(project_root: Path) -> None:
+    listing = command_result(("git", "ls-files", "-v", "-z"), project_root, timeout=60)
+    hidden = [
+        entry.partition(" ")[2]
+        for entry in filter(None, listing.stdout.split("\0"))
+        if entry.partition(" ")[0].islower() or entry.partition(" ")[0].upper() == "S"
+    ]
+    if hidden:
+        raise EvidenceError(
+            "assume-unchanged or skip-worktree flags hide working-tree changes: "
+            + ", ".join(hidden[:5])
+        )
+
+
 def repository_state(project_root: Path) -> dict[str, Any]:
+    ensure_no_hidden_changes(project_root)
     return {
         "head": git_head(project_root),
         "branch": run_command("git", "branch", "--show-current", cwd=project_root),
@@ -1336,6 +1351,8 @@ def gate_run(root: Path, project_root: Path, run_id: str, names: Sequence[str]) 
     require_open_run(manifest)
     verify_ledger(root, run_id, manifest)
     quality_gate_blockers(root, project_root, manifest["git"]["base_branch"])
+    if git_head(project_root) is None:
+        raise EvidenceError("gates require a commit at HEAD")
     all_passed = True
     for gate in select_gates(root, names):
         status = execute_gate(root, project_root, run_id, gate)
@@ -1434,6 +1451,7 @@ def apply_transition_record(
     evidence: list[str],
     root: Path,
     project_root: Path,
+    head: str | None,
 ) -> None:
     target = next_state.current_state
     now = utc_now()
@@ -1444,7 +1462,7 @@ def apply_transition_record(
             "to": target,
             "reason": reason,
             "evidence": evidence,
-            "head": git_head(project_root),
+            "head": head,
             "recorded_at": now,
         }
     )
@@ -1484,6 +1502,7 @@ def transition_run(
 
     def transition(manifest: dict[str, Any]) -> None:
         ensure_evidence_refs(manifest, references)
+        snapshot = repository_state(project_root)
         state = manifest_lifecycle(manifest)
         try:
             next_state = advance_lifecycle(state, target)
@@ -1497,8 +1516,17 @@ def transition_run(
                 raise EvidenceError("run state changed while awaiting confirmation")
             manifest["human_decisions"].append(decision)
         enforce_transition(manifest, state, target, reason, root, project_root)
+        if repository_state(project_root) != snapshot:
+            raise EvidenceError("the repository changed while the transition was checked")
         apply_transition_record(
-            manifest, state, next_state, reason, references, root, project_root
+            manifest,
+            state,
+            next_state,
+            reason,
+            references,
+            root,
+            project_root,
+            snapshot["head"],
         )
 
     updated = update_manifest(
@@ -1518,7 +1546,9 @@ def resume_run(
     decision: dict[str, Any] | None = None
     if state.current_state == ESCALATED:
         reject_sensitive_text(reason, "reason")
-        escalation = manifest["transitions"][-1].get("reason")
+        # The transition that started this escalation visit, even if the run
+        # has since been suspended for usage and resumed back to escalated.
+        escalation = manifest["transitions"][state.visit - 1].get("reason")
         try:
             provenance = confirm_human(
                 f"Human ruling for run {run_id}: resume from escalated to {target}.\n"
@@ -1698,6 +1728,7 @@ def supporting_evidence(root: Path, references: list[str]) -> list[dict[str, Any
             raise EvidenceError("support must use RUN_ID:RELATIVE_PATH")
         run_id, relative = reference.split(":", 1)
         manifest = load_run(root, run_id)
+        verify_ledger(root, run_id, manifest)
         matching = [
             artifact
             for artifact in manifest["artifacts"]
