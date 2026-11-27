@@ -6,7 +6,7 @@
     "uv run --project .adlc --frozen pytest .adlc/tests",
     "uv run --project .adlc --frozen ruff check .adlc",
     "uv run --project .adlc --frozen mypy .adlc/evidence.py .adlc/lifecycle.py .adlc/preflight.py .adlc/adlc_config.py .adlc/gitops.py",
-    "uv run --project .adlc --frozen mypy .adlc/asf_cli.py .adlc/risk.py .adlc/human.py",
+    "uv run --project .adlc --frozen mypy --config-file .adlc/pyproject.toml .adlc/evidence.py .adlc/lifecycle.py .adlc/preflight.py .adlc/adlc_config.py .adlc/gitops.py .adlc/asf_cli.py .adlc/risk.py .adlc/human.py",
     "uv run --project .adlc --frozen ruff format --check .adlc"
   ],
   "required_gates": [
@@ -32,7 +32,7 @@
     },
     {
       "name": "typecheck-asf-core",
-      "command": "uv run --project .adlc --frozen mypy .adlc/asf_cli.py .adlc/risk.py .adlc/human.py",
+      "command": "uv run --project .adlc --frozen mypy --config-file .adlc/pyproject.toml .adlc/evidence.py .adlc/lifecycle.py .adlc/preflight.py .adlc/adlc_config.py .adlc/gitops.py .adlc/asf_cli.py .adlc/risk.py .adlc/human.py",
       "execution_mode": "argv"
     },
     {

@@ -184,8 +184,14 @@ def protected_tool_tables(text: str) -> dict[str, Any]:
 
 
 def shadowing_configs(protected: Path) -> list[Path]:
-    """Tool configuration under a protected file's directory that tools would
-    resolve instead of (or on top of) the protected file."""
+    """Tool configuration that the protected gates would resolve instead of,
+    or on top of, the protected file.
+
+    pytest and mypy configuration is resolved from the gate's invocation
+    (the protected directory and its ``tests`` directory); ruff configuration
+    and pytest hooks in ``conftest.py`` apply to every file below them.
+    """
+    top = {protected.parent, protected.parent / "tests"}
     found: list[Path] = []
     for path in sorted(protected.parent.rglob("*")):
         parts = set(path.relative_to(protected.parent).parts)
@@ -193,17 +199,23 @@ def shadowing_configs(protected: Path) -> list[Path]:
             part.endswith("_cache") for part in parts
         ):
             continue
-        if path == protected or not path.is_file():
-            continue
-        marker = SHADOW_MARKERS.get(path.name)
-        if marker is None:
+        if path == protected or not path.is_file() or path.name not in SHADOW_MARKERS:
             continue
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             found.append(path)
             continue
-        if not marker or any(item in text for item in marker):
+        hierarchical = path.name in {"ruff.toml", ".ruff.toml"} or (
+            path.name == "pyproject.toml" and "[tool.ruff" in text
+        )
+        if path.name == "conftest.py":
+            hierarchical = any(item in text for item in SHADOW_MARKERS["conftest.py"])
+        markers = SHADOW_MARKERS[path.name]
+        resolved_here = path.parent in top and (
+            not markers or any(item in text for item in markers)
+        )
+        if hierarchical or resolved_here:
             found.append(path)
     return found
 

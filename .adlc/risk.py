@@ -238,8 +238,12 @@ def _git(project_root: Path, *arguments: str) -> subprocess.CompletedProcess[str
             text=True,
             timeout=60,
         )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise RiskError(f"git {arguments[0]} failed: {error}") from error
+    except subprocess.TimeoutExpired as error:
+        # The exception text contains the raw arguments (possibly a URL with
+        # credentials), so it is deliberately not included.
+        raise RiskError(f"git {arguments[0]} timed out") from error
+    except OSError as error:
+        raise RiskError(f"git {arguments[0]} failed: {redact(str(error))}") from error
 
 
 def _git_ok(project_root: Path, *arguments: str) -> str:

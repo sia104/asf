@@ -130,7 +130,6 @@ def make_repository(tmp_path: Path, *, fast_gates: bool = True) -> Path:
     )
     shutil.copytree(PROJECT_ROOT / ".codex", repo / ".codex")
     shutil.copytree(PROJECT_ROOT / ".github", repo / ".github")
-    shutil.copytree(PROJECT_ROOT / ".asf", repo / ".asf")
     shutil.copy2(PROJECT_ROOT / "AGENTS.md", repo / "AGENTS.md")
     shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
     shutil.copy2(PROJECT_ROOT / "pyproject.toml", repo / "pyproject.toml")
@@ -1679,3 +1678,26 @@ def test_tool_config_files_are_judged_by_content_and_base(tmp_path: Path) -> Non
     result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
     codes = {item["code"] for item in json.loads(result.stdout)["issues"]}
     assert "quality-gate-configuration-changed" not in codes
+
+
+def test_shadow_detection_follows_tool_resolution(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path, fast_gates=False)
+    command("git", "switch", "-c", "feature/fixtures", cwd=repo)
+    sample = repo / ".adlc" / "tests" / "fixtures" / "sample"
+    sample.mkdir(parents=True)
+    (sample / "pytest.ini").write_text("[pytest]\naddopts = -x\n", encoding="utf-8")
+    (repo / "mypy.ini").write_text("[mypy]\nignore_errors = True\n", encoding="utf-8")
+
+    def configuration_issues() -> list[str]:
+        result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+        return [
+            item["message"]
+            for item in json.loads(result.stdout)["issues"]
+            if item["code"] == "quality-gate-configuration-changed"
+        ]
+
+    # A nested fixture config and a root mypy.ini are not what the gates use
+    # (the core mypy gate runs with --config-file .adlc/pyproject.toml).
+    assert configuration_issues() == []
+    (sample / "ruff.toml").write_text("lint.ignore = ['F']\n", encoding="utf-8")
+    assert any("ruff.toml" in item for item in configuration_issues())

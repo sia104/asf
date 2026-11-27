@@ -561,7 +561,9 @@ uv run --project .adlc --frozen mypy \
   .adlc/preflight.py \
   .adlc/adlc_config.py \
   .adlc/gitops.py
-uv run --project .adlc --frozen mypy .adlc/asf_cli.py .adlc/risk.py .adlc/human.py
+uv run --project .adlc --frozen mypy --config-file .adlc/pyproject.toml \
+  .adlc/evidence.py .adlc/lifecycle.py .adlc/preflight.py .adlc/adlc_config.py \
+  .adlc/gitops.py .adlc/asf_cli.py .adlc/risk.py .adlc/human.py
 ```
 
 Required deterministic quality gates are executed through:

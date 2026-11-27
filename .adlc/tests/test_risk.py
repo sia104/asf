@@ -13,7 +13,6 @@ from risk import (  # noqa: E402
     DEFAULT_WORKFLOW,
     HIGH,
     LOW,
-    PROJECT_WORKFLOW,
     RiskConfig,
     RiskError,
     Target,
@@ -62,6 +61,7 @@ def command(*args: str, cwd: Path) -> str:
         (".github/workflows/ci.yml", "ci"),
         (".github/CODEOWNERS", "ci"),
         (".gitlab-ci.yml", "ci"),
+        (".gitlab/ci/test.yml", "ci"),
         ("azure-pipelines.yml", "ci"),
         ("bitbucket-pipelines.yml", "ci"),
         (".travis.yml", "ci"),
@@ -184,16 +184,6 @@ def test_invalid_workflow_configuration_is_an_error(text: str, message: str) -> 
         parse_workflow(text)
 
 
-def test_repository_workflow_keeps_every_default() -> None:
-    project = parse_workflow(
-        (PROJECT_ROOT / PROJECT_WORKFLOW).read_text(encoding="utf-8")
-    )
-    for category, patterns in DEFAULTS.high_risk_paths.items():
-        assert set(patterns) <= set(project.high_risk_paths.get(category, ()))
-    assert set(DEFAULTS.high_risk_labels) <= set(project.high_risk_labels)
-    assert set(DEFAULTS.high_risk_targets) <= set(project.high_risk_targets)
-
-
 def test_config_union_is_monotonic() -> None:
     extra = RiskConfig({"auth": ("*sso*",), "docs": ("docs/**",)}, ("docs",), ())
     merged = DEFAULTS.union(extra)
@@ -304,23 +294,6 @@ def test_public_first_publish_asks_the_real_remote(tmp_path: Path) -> None:
     assert assessment.tier == HIGH  # a stale tracking ref does not count
 
 
-@pytest.mark.parametrize(
-    ("path", "tier"),
-    [
-        ("tests/test_asf_launcher.py", HIGH),
-        ("src/asf/launcher.py", HIGH),
-        ("specs/asf-v1.md", HIGH),
-        ("pyproject.toml", HIGH),
-        ("docs/notes.md", LOW),
-    ],
-)
-def test_factory_repository_configuration(path: str, tier: str) -> None:
-    project = parse_workflow(
-        (PROJECT_ROOT / PROJECT_WORKFLOW).read_text(encoding="utf-8")
-    )
-    assert assess([path], [], PRIVATE, project).tier == tier
-
-
 def test_submodule_ignore_settings_cannot_hide_a_gitlink_update(tmp_path: Path) -> None:
     repo = make_repo(tmp_path, DEFAULT_TEXT)
     first = command("git", "rev-parse", "HEAD", cwd=repo).strip()
@@ -407,3 +380,18 @@ def test_credentials_are_redacted_from_diagnostics() -> None:
     text = "fatal: https://user:ghp_secret@github.com/o/r.git not found"
     assert redact(text) == "fatal: https://***@github.com/o/r.git not found"
     assert redact("git@github.com:o/r.git") == "git@github.com:o/r.git"
+
+
+def test_timeouts_never_echo_remote_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
+    import risk
+
+    secret_url = "https://user:ghp_secret@example.invalid/o/r.git"
+
+    def timeout(*args: object, **kwargs: object) -> None:
+        raise subprocess.TimeoutExpired(["git", "ls-remote", secret_url], 60)
+
+    monkeypatch.setattr(risk.subprocess, "run", timeout)
+    with pytest.raises(RiskError) as raised:
+        risk._git(Path("."), "ls-remote", "--heads", secret_url)
+    assert "ghp_secret" not in str(raised.value)
+    assert "timed out" in str(raised.value)

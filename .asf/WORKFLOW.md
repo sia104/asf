@@ -41,6 +41,7 @@ infra-deploy = [
 ci = [
   ".github/**",
   ".gitlab-ci.yml",
+  ".gitlab/**",
   ".circleci/**",
   "Jenkinsfile",
   ".buildkite/**",

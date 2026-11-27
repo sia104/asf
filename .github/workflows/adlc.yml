@@ -43,9 +43,15 @@ jobs:
           .adlc/adlc_config.py
           .adlc/gitops.py
 
-      - name: Type-check ASF core
+      - name: Type-check ASF core with its protected configuration
         run: >
           uv run --project .adlc --frozen mypy
+          --config-file .adlc/pyproject.toml
+          .adlc/evidence.py
+          .adlc/lifecycle.py
+          .adlc/preflight.py
+          .adlc/adlc_config.py
+          .adlc/gitops.py
           .adlc/asf_cli.py
           .adlc/risk.py
           .adlc/human.py
