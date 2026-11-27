@@ -169,7 +169,10 @@ def test_floor_cannot_be_configured_away() -> None:
         ("+++\n[other]\n+++\n", "must define a \\[risk\\] table"),
         ("+++\n[risk]\nhigh_risk_labels = []\n+++\n", "high_risk_paths"),
         ("+++\n[risk.high_risk_paths]\na = 'x'\n+++\n", "array"),
-        ("+++\n[risk]\ntier = 'low'\n[risk.high_risk_paths]\na = ['x']\n+++\n", "unknown"),
+        (
+            "+++\n[risk]\ntier = 'low'\n[risk.high_risk_paths]\na = ['x']\n+++\n",
+            "unknown",
+        ),
     ],
 )
 def test_invalid_workflow_configuration_is_an_error(text: str, message: str) -> None:
@@ -312,3 +315,32 @@ def test_factory_repository_configuration(path: str, tier: str) -> None:
         (PROJECT_ROOT / PROJECT_WORKFLOW).read_text(encoding="utf-8")
     )
     assert assess([path], [], PRIVATE, project).tier == tier
+
+
+def test_submodule_ignore_settings_cannot_hide_a_gitlink_update(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, DEFAULT_TEXT)
+    first = command("git", "rev-parse", "HEAD", cwd=repo).strip()
+    command("git", "switch", "master", cwd=repo)
+    (repo / ".gitmodules").write_text(
+        '[submodule "payments"]\n\tpath = payments\n\turl = ./payments\n'
+        "\tignore = all\n",
+        encoding="utf-8",
+    )
+    command(
+        "git",
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        f"160000,{first},payments",
+        cwd=repo,
+    )
+    command("git", "add", ".gitmodules", cwd=repo)
+    command("git", "commit", "-m", "add submodule", cwd=repo)
+    command("git", "switch", "-C", "feature/x", cwd=repo)
+    command("git", "commit", "--allow-empty", "-m", "second", cwd=repo)
+    second = command("git", "rev-parse", "HEAD", cwd=repo).strip()
+    command("git", "update-index", "--cacheinfo", f"160000,{second},payments", cwd=repo)
+    command("git", "commit", "-m", "bump submodule", cwd=repo)
+    assessment, _ = compute_tier(repo, "master", "private")
+    assert "payments" in assessment.changed_paths
+    assert assessment.tier == HIGH

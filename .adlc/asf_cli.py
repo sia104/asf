@@ -132,9 +132,9 @@ def tier(args: argparse.Namespace) -> int:
     return 0
 
 
-def _wrap(handler: Callable[[argparse.Namespace], None]) -> Callable[
-    [argparse.Namespace], int
-]:
+def _wrap(
+    handler: Callable[[argparse.Namespace], None],
+) -> Callable[[argparse.Namespace], int]:
     def run(args: argparse.Namespace) -> int:
         handler(args)
         return 0
@@ -156,8 +156,11 @@ def not_implemented(command: tuple[str, ...]) -> Callable[[argparse.Namespace], 
     return run
 
 
-def _stub(subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
-          command: tuple[str, ...], help_text: str) -> None:
+def _stub(
+    subparsers: argparse._SubParsersAction[argparse.ArgumentParser],
+    command: tuple[str, ...],
+    help_text: str,
+) -> None:
     parser = subparsers.add_parser(command[-1], help=f"{help_text} (not implemented)")
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     parser.set_defaults(handler=not_implemented(command))
@@ -242,7 +245,9 @@ def build_parser() -> argparse.ArgumentParser:
     evidence_commands = evidence_parser.add_subparsers(
         dest="evidence_command", required=True
     )
-    attach = evidence_commands.add_parser("attach", help="attach immutable raw evidence")
+    attach = evidence_commands.add_parser(
+        "attach", help="attach immutable raw evidence"
+    )
     attach.add_argument("run_id")
     attach.add_argument("category", choices=evidence.RAW_CATEGORIES)
     attach.add_argument("file")
@@ -264,7 +269,9 @@ def build_parser() -> argparse.ArgumentParser:
     derive.add_argument("--name")
     derive.add_argument("--support", action="append", required=True)
     derive.set_defaults(handler=_wrap(evidence.derived_command))
-    reference = evidence_commands.add_parser("reference", help="record an external reference")
+    reference = evidence_commands.add_parser(
+        "reference", help="record an external reference"
+    )
     reference.add_argument("run_id")
     reference.add_argument("category", choices=evidence.RAW_CATEGORIES)
     reference.add_argument("uri")
@@ -345,7 +352,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("error: --project-root may be given only once", file=sys.stderr)
         return EXIT_ERROR
     args = parser.parse_args(raw)
-    redirected = sorted(name for name in REDIRECTING_GIT_VARIABLES if name in os.environ)
+    redirected = sorted(
+        name for name in REDIRECTING_GIT_VARIABLES if name in os.environ
+    )
     if redirected:
         print(
             f"error: unset {', '.join(redirected)}; asf binds results to the "

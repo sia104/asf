@@ -59,7 +59,9 @@ def asf(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
     return command(sys.executable, ".adlc/asf_cli.py", *args, cwd=repo, check=check)
 
 
-def asf_with_terminal(repo: Path, *args: str, answer: str | None = None) -> tuple[int, str]:
+def asf_with_terminal(
+    repo: Path, *args: str, answer: str | None = None
+) -> tuple[int, str]:
     """Run asf on a pseudo-terminal and answer its human challenge.
 
     ``answer=None`` types the displayed challenge back, as a human would.
@@ -284,7 +286,9 @@ def test_repository_evidence_uses_path_commit_and_hash_without_copy(
 
     assert first == second
     identities = [
-        item for item in manifest(repo, run_id)["artifacts"] if item["type"] == "repository"
+        item
+        for item in manifest(repo, run_id)["artifacts"]
+        if item["type"] == "repository"
     ]
     assert len(identities) == 1
     assert identities[0]["repository_path"] == "AGENTS.md"
@@ -579,7 +583,9 @@ def test_later_step_commands_exit_non_zero(
 
 
 def gate_records(repo: Path, run_id: str) -> list[dict[str, Any]]:
-    return cast(list[dict[str, Any]], manifest(repo, run_id)["verification"]["quality_gates"])
+    return cast(
+        list[dict[str, Any]], manifest(repo, run_id)["verification"]["quality_gates"]
+    )
 
 
 def test_gate_run_binds_result_to_head_and_tree_and_goes_stale(tmp_path: Path) -> None:
@@ -595,7 +601,9 @@ def test_gate_run_binds_result_to_head_and_tree_and_goes_stale(tmp_path: Path) -
     assert json.loads(result.stdout)["status"] == "pass"
     record = gate_records(repo, run_id)[-1]
     assert record["source"] == "deterministic-execution"
-    assert record["head"] == command("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
+    assert (
+        record["head"] == command("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
+    )
     assert asf(repo, "gate", "check", run_id).returncode == 0
 
     (repo / "README.md").write_text("dirty but uncommitted\n", encoding="utf-8")
@@ -763,7 +771,12 @@ def test_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
 
     def enforce() -> None:
         evidence.enforce_transition(
-            evidence.load_manifest(root, run_id), building, "reviewing", None, root, repo
+            evidence.load_manifest(root, run_id),
+            building,
+            "reviewing",
+            None,
+            root,
+            repo,
         )
 
     with pytest.raises(evidence.EvidenceError, match="feature branch"):
@@ -803,7 +816,9 @@ def test_every_unimplemented_exit_fails_closed(
             break
         state = advance_lifecycle(state, item)
     assert state.current_state == source
-    with pytest.raises(evidence.EvidenceError, match=rf"not implemented \(step {step}\)"):
+    with pytest.raises(
+        evidence.EvidenceError, match=rf"not implemented \(step {step}\)"
+    ):
         evidence.enforce_transition(
             evidence.load_manifest(repo / ".adlc", run_id),
             state,
@@ -827,7 +842,9 @@ def test_weakened_quality_gates_block_preflight_runs_and_gates(tmp_path: Path) -
         "uv run --project .adlc --frozen pytest .adlc/tests"
     )
     baseline["required_gates"] = [
-        gate for gate in baseline["required_gates"] if gate["name"] != "test-adlc-runtime"
+        gate
+        for gate in baseline["required_gates"]
+        if gate["name"] != "test-adlc-runtime"
     ]
     baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
 
@@ -876,11 +893,17 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
         workflow = repo / ".github" / "workflows" / "adlc.yml"
         text = workflow.read_text(encoding="utf-8")
         workflow.write_text(
-            text.replace("run: uv run --project .adlc --frozen ruff check .adlc", "run: true"),
+            text.replace(
+                "run: uv run --project .adlc --frozen ruff check .adlc", "run: true"
+            ),
             encoding="utf-8",
         )
         code = "quality-gate-weakened"
-    elif mutation in ("conditional-step", "quoted-conditional-step", "tolerated-failure"):
+    elif mutation in (
+        "conditional-step",
+        "quoted-conditional-step",
+        "tolerated-failure",
+    ):
         injected = {
             "conditional-step": "if: false",
             "quoted-conditional-step": '"if": false',
@@ -914,7 +937,8 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
         pyproject = repo / ".adlc" / "pyproject.toml"
         text = pyproject.read_text(encoding="utf-8")
         pyproject.write_text(
-            text + '\n[[tool.mypy.overrides]]\nmodule = "evidence"\nignore_errors = true\n',
+            text
+            + '\n[[tool.mypy.overrides]]\nmodule = "evidence"\nignore_errors = true\n',
             encoding="utf-8",
         )
         assert "strict = true" in pyproject.read_text(encoding="utf-8")
@@ -923,7 +947,9 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
         workflow = repo / ".github" / "workflows" / "adlc.yml"
         text = workflow.read_text(encoding="utf-8")
         workflow.write_text(
-            text.replace("on:\n  push:\n  pull_request:\n", "on:\n  workflow_dispatch:\n"),
+            text.replace(
+                "on:\n  push:\n  pull_request:\n", "on:\n  workflow_dispatch:\n"
+            ),
             encoding="utf-8",
         )
         assert "workflow_dispatch" in workflow.read_text(encoding="utf-8")
@@ -931,7 +957,9 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
     elif mutation == "drop-fragment":
         pyproject = repo / ".adlc" / "pyproject.toml"
         text = pyproject.read_text(encoding="utf-8")
-        pyproject.write_text(text.replace("strict = true", "strict = false"), encoding="utf-8")
+        pyproject.write_text(
+            text.replace("strict = true", "strict = false"), encoding="utf-8"
+        )
         code = "quality-gate-configuration-changed"
     else:
         baseline_path = repo / ".adlc" / "quality-gates.json"
@@ -979,8 +1007,12 @@ def test_tier_is_computed_never_declared(tmp_path: Path) -> None:
     (repo / ".adlc" / "extra.py").write_text("x = 1\n", encoding="utf-8")
     high = json.loads(asf(repo, "tier", "--run-id", run_id).stdout)
     assert high["tier"] == "high"
-    assert {"kind": "path", "category": "factory-code", "path": ".adlc/extra.py",
-            "pattern": ".adlc/**"} in high["reasons"]
+    assert {
+        "kind": "path",
+        "category": "factory-code",
+        "path": ".adlc/extra.py",
+        "pattern": ".adlc/**",
+    } in high["reasons"]
     recorded = manifest(repo, run_id)["risk_assessments"][-1]
     assert recorded["tier"] == "high"
     assert recorded["source"] == "asf-computed"
@@ -1021,10 +1053,17 @@ def test_core_root_cannot_be_redirected(tmp_path: Path) -> None:
 def test_preflight_fails_closed_without_a_base_branch(tmp_path: Path) -> None:
     repo = make_repository(tmp_path)
     result = command(
-        sys.executable, ".adlc/preflight.py", "--base-branch", "trunk", cwd=repo, check=False
+        sys.executable,
+        ".adlc/preflight.py",
+        "--base-branch",
+        "trunk",
+        cwd=repo,
+        check=False,
     )
     report = json.loads(result.stdout)
-    assert "quality-gate-baseline-unreadable" in {item["code"] for item in report["issues"]}
+    assert "quality-gate-baseline-unreadable" in {
+        item["code"] for item in report["issues"]
+    }
     assert result.returncode == 2
 
 
@@ -1070,7 +1109,10 @@ def test_interrupted_update_is_recovered(tmp_path: Path) -> None:
     asf(repo, "evidence", "unverified", run_id, "next", "--reason", "r")
     value = manifest(repo, run_id)
     assert value["revision"] == after["revision"] + 1
-    assert value["verification"]["unverified_acceptance_criteria"][-1]["criterion"] == "next"
+    assert (
+        value["verification"]["unverified_acceptance_criteria"][-1]["criterion"]
+        == "next"
+    )
     assert asf(repo, "run", "validate", run_id).returncode == 0
 
 
@@ -1078,7 +1120,10 @@ def test_candidate_base_is_checked_against_the_remote_default(tmp_path: Path) ->
     repo = make_repository(tmp_path, fast_gates=False)
     command("git", "fetch", "origin", cwd=repo)
     command(
-        "git", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master",
+        "git",
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/master",
         cwd=repo,
     )
     command("git", "switch", "-c", "feature/weaken", cwd=repo)
@@ -1091,7 +1136,12 @@ def test_candidate_base_is_checked_against_the_remote_default(tmp_path: Path) ->
     command("git", "branch", "trunk", cwd=repo)  # a base chosen by the candidate
 
     result = command(
-        sys.executable, ".adlc/preflight.py", "--base-branch", "trunk", cwd=repo, check=False
+        sys.executable,
+        ".adlc/preflight.py",
+        "--base-branch",
+        "trunk",
+        cwd=repo,
+        check=False,
     )
     report = json.loads(result.stdout)
     messages = [
@@ -1099,11 +1149,15 @@ def test_candidate_base_is_checked_against_the_remote_default(tmp_path: Path) ->
         for item in report["issues"]
         if item["code"] == "quality-gate-baseline-unreadable"
     ]
-    assert any("not origin's default branch 'master'" in message for message in messages)
+    assert any(
+        "not origin's default branch 'master'" in message for message in messages
+    )
     assert result.returncode == 2
 
 
-def test_base_without_a_baseline_requires_explicit_first_install(tmp_path: Path) -> None:
+def test_base_without_a_baseline_requires_explicit_first_install(
+    tmp_path: Path,
+) -> None:
     repo = tmp_path / "first-install"
     repo.mkdir()
     command("git", "init", "-b", "master", cwd=repo)
@@ -1120,7 +1174,9 @@ def test_base_without_a_baseline_requires_explicit_first_install(tmp_path: Path)
     )
     result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
     report = json.loads(result.stdout)
-    assert "quality-gate-baseline-unreadable" in {item["code"] for item in report["issues"]}
+    assert "quality-gate-baseline-unreadable" in {
+        item["code"] for item in report["issues"]
+    }
     assert result.returncode == 2
 
 
@@ -1185,7 +1241,9 @@ def test_gates_do_not_inherit_tool_overrides(
     asf(repo, "gate", "run", run_id)
     record = gate_records(repo, run_id)[-1]
     executed = json.loads(
-        (repo / ".adlc" / "evidence" / "runs" / run_id / record["evidence"][0]).read_text()
+        (
+            repo / ".adlc" / "evidence" / "runs" / run_id / record["evidence"][0]
+        ).read_text()
     )
     assert "PYTEST_ADDOPTS" not in executed["stdout"]
     assert "GIT_CONFIG_NOSYSTEM=1" in executed["stdout"]
@@ -1279,7 +1337,9 @@ def test_git_redirection_variables_are_refused(
 def test_stale_tracking_ref_blocks_comparison(tmp_path: Path) -> None:
     repo = make_repository(tmp_path)
     other = tmp_path / "other"
-    command("git", "clone", str(tmp_path / "portable-asf.git"), str(other), cwd=tmp_path)
+    command(
+        "git", "clone", str(tmp_path / "portable-asf.git"), str(other), cwd=tmp_path
+    )
     command("git", "config", "user.email", "asf@example.invalid", cwd=other)
     command("git", "config", "user.name", "ASF Test", cwd=other)
     (other / "NEWS.md").write_text("upstream\n", encoding="utf-8")
@@ -1337,8 +1397,47 @@ def test_resume_is_only_possible_through_run_resume(tmp_path: Path) -> None:
 def test_duplicate_project_root_is_refused(tmp_path: Path) -> None:
     repo = make_repository(tmp_path)
     result = asf(
-        repo, "--project-root", str(repo), "--project-root", str(tmp_path), "tier",
+        repo,
+        "--project-root",
+        str(repo),
+        "--project-root",
+        str(tmp_path),
+        "tier",
         check=False,
     )
     assert result.returncode == 2
     assert "only once" in result.stderr
+
+
+def test_format_gate_rejects_a_formatting_only_defect(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    (repo / "sample.py").write_text("x=1\n", encoding="utf-8")
+    install_fast_quality_gate(
+        repo, f"{sys.executable} -m ruff format --check sample.py"
+    )
+    command("git", "add", ".", cwd=repo)
+    command("git", "commit", "-m", "Add a format gate", cwd=repo)
+    command("git", "push", cwd=repo)
+    run_id = create_run(repo, tmp_path)
+    assert asf(repo, "gate", "run", run_id, check=False).returncode == 1
+    (repo / "sample.py").write_text("x = 1\n", encoding="utf-8")
+    assert asf(repo, "gate", "run", run_id).returncode == 0
+
+
+def test_baseline_requires_an_executed_format_check() -> None:
+    baseline = json.loads((PROJECT_ROOT / ".adlc" / "quality-gates.json").read_text())
+    commands = {gate["command"] for gate in baseline["required_gates"]}
+    assert "uv run --project .adlc --frozen ruff format --check .adlc" in commands
+
+
+def test_remote_with_branches_but_no_default_fails_closed(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    remote = tmp_path / "portable-asf.git"
+    command("git", "symbolic-ref", "HEAD", "refs/heads/main", cwd=remote)
+    result = command(sys.executable, ".adlc/preflight.py", cwd=repo, check=False)
+    report = json.loads(result.stdout)
+    assert any(
+        "no resolvable default branch" in item["message"] for item in report["issues"]
+    )
+    tier = asf(repo, "tier", check=False)
+    assert tier.returncode == 2

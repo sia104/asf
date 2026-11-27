@@ -135,8 +135,13 @@ def test_bootstrap_initializes_project_and_missing_origin(
     result = bootstrap_project(project, AdlcConfig("master", "public"))
 
     assert result["repository_created"] is True
-    assert command("git", "branch", "--show-current", cwd=project).stdout.strip() == "master"
-    assert command("git", "remote", "get-url", "origin", cwd=project).stdout.strip() == str(remote)
+    assert (
+        command("git", "branch", "--show-current", cwd=project).stdout.strip()
+        == "master"
+    )
+    assert command(
+        "git", "remote", "get-url", "origin", cwd=project
+    ).stdout.strip() == str(remote)
     assert command("git", "rev-parse", "origin/master", cwd=project).stdout.strip()
 
 
@@ -159,7 +164,9 @@ def test_existing_repository_and_origin_are_preserved(tmp_path: Path) -> None:
 
     assert result == {"repository_created": False, "origin": str(remote)}
     assert command("git", "rev-parse", "HEAD", cwd=repo).stdout == before
-    assert command("git", "remote", "get-url", "origin", cwd=repo).stdout.strip() == str(remote)
+    assert command(
+        "git", "remote", "get-url", "origin", cwd=repo
+    ).stdout.strip() == str(remote)
 
 
 def test_missing_identity_blocks_before_repository_creation(
@@ -187,7 +194,9 @@ def test_preflight_blocks_existing_repository_without_identity(
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     adlc = repo / ".adlc"
-    shutil.copytree(PROJECT_ROOT / ".adlc", adlc, ignore=shutil.ignore_patterns("evidence"))
+    shutil.copytree(
+        PROJECT_ROOT / ".adlc", adlc, ignore=shutil.ignore_patterns("evidence")
+    )
 
     report = run_preflight(repo, adlc)
 
@@ -200,9 +209,7 @@ def test_publication_hazards_report_paths_without_values(tmp_path: Path) -> None
     secret_assignment = "api_" + "key=" + "do-not-print-this\n"
     (tmp_path / "settings.txt").write_text(secret_assignment, encoding="utf-8")
     private_key_header = "-----BEGIN " + "PRIVATE KEY-----\nmaterial\n"
-    (tmp_path / "key.pem").write_text(
-        private_key_header, encoding="utf-8"
-    )
+    (tmp_path / "key.pem").write_text(private_key_header, encoding="utf-8")
     protected_token = "ghp_" + "A" * 20
     (tmp_path / "notes.txt").write_text(protected_token, encoding="utf-8")
 
@@ -262,7 +269,10 @@ def test_publish_pushes_feature_and_creates_pr(
     args = json.loads(pr_args.read_text(encoding="utf-8"))
     assert args[args.index("--title") + 1] == "Approved Spec Title"
     assert pushed == [(str(remote), "feature/example", result.commit)]
-    assert command("git", "rev-parse", "@{upstream}", cwd=repo).stdout.strip() == result.commit
+    assert (
+        command("git", "rev-parse", "@{upstream}", cwd=repo).stdout.strip()
+        == result.commit
+    )
 
 
 def test_base_preparation_fast_forwards_and_blocks_feature_branch(

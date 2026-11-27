@@ -545,10 +545,11 @@ Run ADLC tests:
 uv run --project .adlc --frozen pytest .adlc/tests
 ```
 
-Run ADLC linting:
+Run ADLC linting and the format check:
 
 ```bash
 uv run --project .adlc --frozen ruff check .adlc
+uv run --project .adlc --frozen ruff format --check .adlc
 ```
 
 Run ADLC type checking:
@@ -608,10 +609,11 @@ Run bootstrap tests:
 uv run --frozen pytest
 ```
 
-Run all lint checks:
+Run all lint and format checks:
 
 ```bash
 uv run --frozen ruff check .
+uv run --frozen ruff format --check .
 ```
 
 Run canonical type checking:

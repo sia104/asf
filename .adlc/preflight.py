@@ -226,7 +226,9 @@ def baseline_weakening(
     )
     findings.extend(f"required command removed: {item}" for item in removed_commands)
     removed_gates = sorted(gate_identities(base_baseline) - gate_identities(baseline))
-    findings.extend(f"required gate removed or changed: {item[0]}" for item in removed_gates)
+    findings.extend(
+        f"required gate removed or changed: {item[0]}" for item in removed_gates
+    )
     for relative, fragments in base_baseline.get("required_fragments", {}).items():
         kept = set(baseline.get("required_fragments", {}).get(relative, []))
         if not set(fragments).issubset(kept):
@@ -248,7 +250,9 @@ def remote_default(project_root: Path) -> tuple[str, str] | None:
     """
     if not command_succeeds(project_root, "git", "remote", "get-url", "origin"):
         return None
-    listing = command_output(project_root, "git", "ls-remote", "--symref", "origin", "HEAD")
+    listing = command_output(
+        project_root, "git", "ls-remote", "--symref", "origin", "HEAD"
+    )
     if listing is None:
         raise TrustedBaseError("cannot read the default branch of origin")
     branch: str | None = None
@@ -259,6 +263,11 @@ def remote_default(project_root: Path) -> tuple[str, str] | None:
         elif line.endswith("\tHEAD"):
             tip = line.split("\t", 1)[0]
     if branch is None or tip is None:
+        heads = command_output(project_root, "git", "ls-remote", "--heads", "origin")
+        if heads is None or heads.strip():
+            raise TrustedBaseError(
+                "origin has branches but no resolvable default branch (HEAD)"
+            )
         return None  # an empty remote has no default branch yet
     return branch, tip
 
@@ -400,7 +409,9 @@ def quality_gate_issues(
             )
         )
     workflow_commands = workflow_run_commands(workflow_text)
-    normalized_workflow_commands = {normalize_command(command) for command in workflow_commands}
+    normalized_workflow_commands = {
+        normalize_command(command) for command in workflow_commands
+    }
     for command in baseline.get("required_commands", []):
         if normalize_command(command) not in normalized_workflow_commands:
             problems.append(
@@ -429,7 +440,9 @@ def quality_gate_issues(
             if base_text is None:
                 continue
             try:
-                changed = protected_tool_tables(base_text) != protected_tool_tables(text)
+                changed = protected_tool_tables(base_text) != protected_tool_tables(
+                    text
+                )
             except tomllib.TOMLDecodeError:
                 changed = True
             if changed:

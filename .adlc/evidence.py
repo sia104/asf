@@ -599,7 +599,9 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
     for index, entry_value in enumerate(transitions):
         entry = require_mapping(entry_value, f"transitions[{index}]")
         if (entry.get("from"), entry.get("to")) != (path[index], path[index + 1]):
-            raise EvidenceError(f"transitions[{index}] does not match lifecycle history")
+            raise EvidenceError(
+                f"transitions[{index}] does not match lifecycle history"
+            )
 
     governance = require_mapping(manifest["governance"], "governance")
     controls = require_mapping(governance.get("controls"), "governance.controls")
@@ -703,10 +705,16 @@ def recover_interrupted_update(root: Path, run_id: str) -> None:
 
 
 def load_run(root: Path, run_id: str) -> dict[str, Any]:
-    """Load a run for reading, completing any interrupted update first."""
+    """Load and verify a run, completing any interrupted update first.
+
+    The manifest and its ledger are read and verified under one lock, so a
+    concurrent writer cannot make an intact ledger look inconsistent.
+    """
     with manifest_lock(root, run_id):
         recover_interrupted_update(root, run_id)
-        return load_manifest(root, run_id)
+        manifest = load_manifest(root, run_id)
+        verify_ledger(root, run_id, manifest)
+        return manifest
 
 
 def validate_artifacts(root: Path, run_id: str, manifest: dict[str, Any]) -> None:
@@ -738,9 +746,7 @@ def validate_events(root: Path, run_id: str, manifest: dict[str, Any]) -> None:
         event_path(root, run_id, sequence).name
         for sequence in range(1, manifest["revision"] + 1)
     }
-    present = {
-        path.name for path in (run_directory(root, run_id) / "events").glob("*")
-    }
+    present = {path.name for path in (run_directory(root, run_id) / "events").glob("*")}
     if present != expected:
         raise EvidenceError("event journal extends beyond manifest revision")
     final_event = load_json(event_path(root, run_id, manifest["revision"]))
@@ -1187,7 +1193,6 @@ def ensure_evidence_local(project_root: Path) -> None:
         raise EvidenceError(".adlc/evidence/ contains tracked files")
 
 
-
 def require_open_run(manifest: dict[str, Any]) -> LifecycleState:
     state = manifest_lifecycle(manifest)
     if not state.open:
@@ -1208,8 +1213,7 @@ def gate_is_fresh(record: dict[str, Any], state: dict[str, Any]) -> bool:
     return bool(
         state["head"] is not None
         and record.get("head") == state["head"]
-        and record.get("working_tree_fingerprint")
-        == state["working_tree_fingerprint"]
+        and record.get("working_tree_fingerprint") == state["working_tree_fingerprint"]
     )
 
 
@@ -1241,11 +1245,9 @@ def verify_gate_execution(
         "working_tree_fingerprint"
     ):
         raise EvidenceError(f"quality gate {name} result disagrees with execution")
-    if (
-        executed.get("post_execution_head") != executed.get("head")
-        or executed.get("post_execution_working_tree_fingerprint")
-        != executed.get("working_tree_fingerprint")
-    ):
+    if executed.get("post_execution_head") != executed.get("head") or executed.get(
+        "post_execution_working_tree_fingerprint"
+    ) != executed.get("working_tree_fingerprint"):
         raise EvidenceError(f"quality gate {name} changed the repository it checked")
 
 
@@ -1404,7 +1406,9 @@ def current_branch(project_root: Path) -> str | None:
     return run_command("git", "branch", "--show-current", cwd=project_root)
 
 
-def specification_matches(project_root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+def specification_matches(
+    project_root: Path, manifest: dict[str, Any]
+) -> dict[str, Any]:
     specification = manifest["context"].get("specification")
     if not specification:
         raise EvidenceError("no specification has been recorded for this run")
@@ -1467,7 +1471,9 @@ def enforce_transition(
                     "runs `asf decision go`"
                 )
             if go.get("specification_sha256") != specification["sha256"]:
-                raise EvidenceError("the human go was given for a different specification")
+                raise EvidenceError(
+                    "the human go was given for a different specification"
+                )
         if current == "building" and target == "reviewing":
             ensure_evidence_local(project_root)
             ensure_required_gates_current(manifest, root, project_root)
@@ -1568,7 +1574,9 @@ def transition_run(
             manifest["human_decisions"].append(decision)
         enforce_transition(manifest, state, target, reason, root, project_root)
         if tree_bound and repository_state(project_root) != snapshot:
-            raise EvidenceError("the repository changed while the transition was checked")
+            raise EvidenceError(
+                "the repository changed while the transition was checked"
+            )
         apply_transition_record(
             manifest,
             state,
@@ -1778,8 +1786,7 @@ def candidate_lessons_for_run(root: Path, run_id: str) -> list[str]:
             candidate.get("supporting_evidence"), "candidate.supporting_evidence"
         )
         if any(
-            isinstance(item, dict) and item.get("run_id") == run_id
-            for item in support
+            isinstance(item, dict) and item.get("run_id") == run_id for item in support
         ):
             lesson_id = candidate.get("lesson_id")
             if isinstance(lesson_id, str):

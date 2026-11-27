@@ -97,14 +97,22 @@ def test_unimplemented_commands_never_pass(
 def test_module_entry_point_and_explicit_project_root(tmp_path: Path) -> None:
     project = make_project(tmp_path)
     result = run(
-        sys.executable, "-m", "asf", "--project-root", str(project), "tier", cwd=tmp_path
+        sys.executable,
+        "-m",
+        "asf",
+        "--project-root",
+        str(project),
+        "tier",
+        cwd=tmp_path,
     )
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["tier"] in {"low", "high"}
 
 
 def test_missing_core_is_an_error(tmp_path: Path) -> None:
-    result = run(asf_executable(), "--project-root", str(tmp_path), "tier", cwd=tmp_path)
+    result = run(
+        asf_executable(), "--project-root", str(tmp_path), "tier", cwd=tmp_path
+    )
     assert result.returncode == 2
     assert "no ASF core" in result.stderr
 

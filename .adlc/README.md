@@ -442,10 +442,11 @@ Run ADLC tests:
 uv run --project .adlc --frozen pytest .adlc/tests
 ```
 
-Run ADLC linting:
+Run ADLC linting and the format check:
 
 ```bash
 uv run --project .adlc --frozen ruff check .adlc
+uv run --project .adlc --frozen ruff format --check .adlc
 ```
 
 Run ADLC type checking:

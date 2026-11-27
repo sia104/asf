@@ -33,8 +33,7 @@ def load_config(adlc_root: Path) -> AdlcConfig:
         "repository_visibility",
     }:
         raise ConfigError(
-            "ADLC configuration must contain only base_branch and "
-            "repository_visibility"
+            "ADLC configuration must contain only base_branch and repository_visibility"
         )
     base_branch = value["base_branch"]
     visibility = value["repository_visibility"]

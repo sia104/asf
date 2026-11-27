@@ -51,9 +51,7 @@ class RiskConfig:
         return RiskConfig(
             {key: tuple(value) for key, value in sorted(paths.items())},
             tuple(dict.fromkeys((*self.high_risk_labels, *other.high_risk_labels))),
-            tuple(
-                dict.fromkeys((*self.high_risk_targets, *other.high_risk_targets))
-            ),
+            tuple(dict.fromkeys((*self.high_risk_targets, *other.high_risk_targets))),
         )
 
 
@@ -151,7 +149,9 @@ def parse_workflow(text: str, source: str = "WORKFLOW.md") -> RiskConfig:
         raise RiskError(f"{source} must define a [risk] table")
     unknown = set(risk) - {"high_risk_paths", "high_risk_labels", "high_risk_targets"}
     if unknown:
-        raise RiskError(f"{source} [risk] has unknown keys: {', '.join(sorted(unknown))}")
+        raise RiskError(
+            f"{source} [risk] has unknown keys: {', '.join(sorted(unknown))}"
+        )
     paths_value = risk.get("high_risk_paths")
     if not isinstance(paths_value, dict) or not paths_value:
         raise RiskError(f"{source} must define [risk.high_risk_paths]")
@@ -192,7 +192,12 @@ def assess(
         for category, pattern, expression in compiled:
             if expression.fullmatch(path):
                 reasons.append(
-                    {"kind": "path", "category": category, "path": path, "pattern": pattern}
+                    {
+                        "kind": "path",
+                        "category": category,
+                        "path": path,
+                        "pattern": pattern,
+                    }
                 )
                 break
     risky_labels = set(effective.high_risk_labels)
@@ -234,8 +239,9 @@ def _git_ok(project_root: Path, *arguments: str) -> str:
 
 def _ref_exists(project_root: Path, ref: str) -> bool:
     return (
-        _git(project_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-        .returncode
+        _git(
+            project_root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"
+        ).returncode
         == 0
     )
 
@@ -272,12 +278,29 @@ def changed_paths(project_root: Path, refs: Sequence[str]) -> tuple[str, ...]:
             (merge_base,),
         ):
             diff = _git_ok(
-                project_root, "diff", "--name-only", "--no-renames", "-z", *arguments, "--"
+                project_root,
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "-z",
+                *arguments,
+                "--",
             )
             paths.update(filter(None, diff.split("\0")))
-    unstaged = _git_ok(project_root, "diff", "--name-only", "--no-renames", "-z", "--")
+    unstaged = _git_ok(
+        project_root,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "-z",
+        "--",
+    )
     paths.update(filter(None, unstaged.split("\0")))
-    untracked = _git_ok(project_root, "ls-files", "--others", "--exclude-standard", "-z")
+    untracked = _git_ok(
+        project_root, "ls-files", "--others", "--exclude-standard", "-z"
+    )
     paths.update(filter(None, untracked.split("\0")))
     return tuple(sorted(paths))
 
@@ -378,4 +401,3 @@ def compute_tier(
         },
     }
     return assessment, inputs
-

@@ -50,5 +50,7 @@ def confirm_human(summary: str) -> dict[str, str]:
         os.close(descriptor)
     answer = received.decode("utf-8", "replace").strip()
     if answer != challenge:
-        raise HumanConfirmationError("human confirmation did not match; nothing recorded")
+        raise HumanConfirmationError(
+            "human confirmation did not match; nothing recorded"
+        )
     return {"actor": "human", "provenance": PROVENANCE}

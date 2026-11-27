@@ -42,6 +42,9 @@ jobs:
       - name: Ruff
         run: uv run --frozen ruff check .
 
+      - name: Ruff format
+        run: uv run --frozen ruff format --check .
+
       - name: Mypy
         run: >
           uv run --frozen mypy

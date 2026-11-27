@@ -31,6 +31,9 @@ jobs:
       - name: Lint ADLC
         run: uv run --project .adlc --frozen ruff check .adlc
 
+      - name: Check ADLC formatting
+        run: uv run --project .adlc --frozen ruff format --check .adlc
+
       - name: Type-check ADLC
         run: >
           uv run --project .adlc --frozen mypy
