@@ -2,7 +2,11 @@
 
 Installed reusable ADLC runtime.
 
-Current ADLC version: **V0.6**
+Current core version: **ASF-V1-dev** (ASF V1 delivery step 1; evolved from ADLC V0.6).
+
+All run state is written through one command, `asf` (`python .adlc/asf_cli.py`,
+or the locked `asf` entry point of the canonical repository). The evidence
+module is a library and refuses to run as a command.
 
 This directory contains the deterministic infrastructure used to run and verify the project's AI-assisted Application Development Life Cycle.
 
@@ -63,7 +67,11 @@ Typical installed structure:
 ├── install.json
 ├── config.json
 ├── adlc_config.py
-├── evidence.py
+├── asf_cli.py         # the asf command tree (only writer of run state)
+├── defaults/WORKFLOW.md  # default risk-tier configuration
+├── evidence.py        # run ledger library
+├── human.py           # interactive human confirmation
+├── risk.py            # risk-tier computation
 ├── gitops.py
 ├── lifecycle.py
 ├── preflight.py
@@ -90,7 +98,7 @@ The installed ADLC version is defined by:
 For this installation:
 
 ```text
-V0.6
+ASF-V1-dev
 ```
 
 The installation source and provenance are recorded in:
@@ -236,37 +244,23 @@ Lifecycle state is implemented in:
 .adlc/lifecycle.py
 ```
 
-The state machine prevents invalid workflow progression where practical.
-
-Typical progression:
+It is the ASF V1 state machine (specification section 8):
 
 ```text
-specification
-→ human-specification-approval
-→ feature-branch
-→ implementation
-→ independent-testing
-→ pull-request
-→ ci
-→ human-review
-→ merge
-→ closed
-→ retrospective
+intake → awaiting-go → planning → sealing → building → reviewing
+       → evaluating → hardening → landing → landed → learning → closed
 ```
 
-A remediation loop may occur after independent testing:
+Failure edges: `reviewing | evaluating | hardening | landing → building` and
+`awaiting-go → intake`. From any open state a run may move to `waiting-usage`
+or `escalated` (both resume to the exact prior state; leaving `escalated`
+needs a human ruling) or to `abandoned`.
 
-```text
-independent-testing
-→ remediation
-→ human decision
-→ implementation
-→ independent-testing
-```
-
-The ADLC does not currently include a separate repair agent.
-
-Approved remediation returns to `implement-it`.
+Transitions take no pass/fail argument. Each guarded edge checks executed
+facts: a frozen specification hash, a human go given on the terminal, a
+feature branch, and required gates executed by `asf gate run` that passed for
+the current `HEAD` and working tree. Exits whose facts belong to a later
+delivery step fail closed with `not implemented (step N)`.
 
 ---
 
@@ -333,8 +327,7 @@ Normally the ADLC workflow creates the run when development begins.
 A run may also be created manually:
 
 ```bash
-python .adlc/evidence.py create \
-  --request-file /path/to/sanitized-request.txt
+asf run new --request-file /path/to/sanitized-request.txt
 ```
 
 Run creation uses the canonical ADLC version from:
@@ -449,10 +442,11 @@ Run ADLC tests:
 uv run --project .adlc --frozen pytest .adlc/tests
 ```
 
-Run ADLC linting:
+Run ADLC linting and the format check:
 
 ```bash
 uv run --project .adlc --frozen ruff check .adlc
+uv run --project .adlc --frozen ruff format --check .adlc
 ```
 
 Run ADLC type checking:
@@ -464,6 +458,9 @@ uv run --project .adlc --frozen mypy \
   .adlc/preflight.py \
   .adlc/adlc_config.py \
   .adlc/gitops.py
+uv run --project .adlc --frozen mypy --config-file .adlc/pyproject.toml \
+  .adlc/evidence.py .adlc/lifecycle.py .adlc/preflight.py .adlc/adlc_config.py \
+  .adlc/gitops.py .adlc/asf_cli.py .adlc/risk.py .adlc/human.py
 ```
 
 The reusable quality-gate definition is stored in:
@@ -472,12 +469,15 @@ The reusable quality-gate definition is stored in:
 .adlc/quality-gates.json
 ```
 
-Existing deterministic quality gates must not be silently weakened.
+Existing deterministic quality gates must not be weakened. Weakening against
+the local or `origin` base branch is a hard preflight error and blocks
+`asf run new`, `asf gate run` and gate checks.
 
 Required deterministic gates are executed with:
 
 ```bash
-python .adlc/evidence.py gate-run RUN_ID GATE_NAME
+asf gate run RUN_ID [GATE_NAME ...]
+asf gate check RUN_ID
 ```
 
 The recorded result includes execution mode, exit code, `HEAD`, and a
@@ -621,7 +621,7 @@ The runtime code and canonical version must agree.
 For this release:
 
 ```text
-V0.6
+ASF-V1-dev
 ```
 
 ## Git identity missing

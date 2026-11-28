@@ -16,9 +16,7 @@ def make_source(tmp_path: Path) -> Path:
 
     (source / "bootstrap").mkdir(parents=True)
     (source / ".adlc" / "evidence").mkdir(parents=True)
-    (source / ".codex" / "skills" / "spec-it").mkdir(
-        parents=True
-    )
+    (source / ".codex" / "skills" / "spec-it").mkdir(parents=True)
     (source / ".github" / "workflows").mkdir(parents=True)
 
     (source / ".adlc" / "VERSION").write_text(
@@ -36,23 +34,12 @@ def make_source(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
 
-    (
-        source
-        / ".codex"
-        / "skills"
-        / "spec-it"
-        / "SKILL.md"
-    ).write_text(
+    (source / ".codex" / "skills" / "spec-it" / "SKILL.md").write_text(
         "skill\n",
         encoding="utf-8",
     )
 
-    (
-        source
-        / ".github"
-        / "workflows"
-        / "adlc.yml"
-    ).write_text(
+    (source / ".github" / "workflows" / "adlc.yml").write_text(
         "name: ADLC\n",
         encoding="utf-8",
     )
@@ -118,26 +105,10 @@ def test_installs_reusable_adlc(tmp_path: Path) -> None:
 
     assert (target / ".adlc" / "VERSION").read_text().strip() == "V0.6"
     assert (target / "AGENTS.md").exists()
-    assert (
-        target
-        / ".codex"
-        / "skills"
-        / "spec-it"
-        / "SKILL.md"
-    ).exists()
-    assert (
-        target
-        / ".github"
-        / "workflows"
-        / "adlc.yml"
-    ).exists()
+    assert (target / ".codex" / "skills" / "spec-it" / "SKILL.md").exists()
+    assert (target / ".github" / "workflows" / "adlc.yml").exists()
 
-    assert not (
-        target
-        / ".adlc"
-        / "evidence"
-        / "private.txt"
-    ).exists()
+    assert not (target / ".adlc" / "evidence" / "private.txt").exists()
 
     assert record["source_ref"] == "v0.6.0"
 
@@ -148,11 +119,7 @@ def test_records_install_provenance(tmp_path: Path) -> None:
 
     install(source, target)
 
-    data = json.loads(
-        (target / ".adlc" / "install.json").read_text(
-            encoding="utf-8"
-        )
-    )
+    data = json.loads((target / ".adlc" / "install.json").read_text(encoding="utf-8"))
 
     assert data["adlc_version"] == "V0.6"
     assert data["source_commit"] == "abc123"
@@ -177,9 +144,7 @@ def test_conflicting_existing_file_blocks_install(
 
     assert not (target / ".adlc" / "VERSION").exists()
 
-    assert (
-        target / "AGENTS.md"
-    ).read_text(encoding="utf-8") == "user-owned contents\n"
+    assert (target / "AGENTS.md").read_text(encoding="utf-8") == "user-owned contents\n"
 
 
 def test_identical_existing_file_is_allowed(
@@ -213,9 +178,7 @@ def test_gitignore_is_extended_without_overwrite(
 
     install(source, target)
 
-    contents = (target / ".gitignore").read_text(
-        encoding="utf-8"
-    )
+    contents = (target / ".gitignore").read_text(encoding="utf-8")
 
     assert "dist/" in contents
     assert ".adlc/evidence/" in contents

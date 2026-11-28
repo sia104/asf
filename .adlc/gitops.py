@@ -82,8 +82,12 @@ def output(
     return value or None
 
 
-def git_identity(project_root: Path, runner: RunCommand = run_command) -> tuple[str, str]:
-    name = output(runner, project_root, "git", "config", "--get", "user.name", required=False)
+def git_identity(
+    project_root: Path, runner: RunCommand = run_command
+) -> tuple[str, str]:
+    name = output(
+        runner, project_root, "git", "config", "--get", "user.name", required=False
+    )
     email = output(
         runner, project_root, "git", "config", "--get", "user.email", required=False
     )
@@ -178,7 +182,9 @@ def prepare_base_branch(
         required=False,
     )
     if merge_base != local:
-        raise GitOpsError("base branch diverged from origin; manual resolution required")
+        raise GitOpsError(
+            "base branch diverged from origin; manual resolution required"
+        )
     current = output(runner, project_root, "git", "branch", "--show-current")
     if current != config.base_branch:
         raise GitOpsError(
@@ -233,9 +239,7 @@ def publication_hazards(project_root: Path) -> list[dict[str, str]]:
 def ensure_publication_safe(project_root: Path) -> None:
     hazards = publication_hazards(project_root)
     if hazards:
-        summary = ", ".join(
-            f"{item['path']} ({item['hazard']})" for item in hazards
-        )
+        summary = ", ".join(f"{item['path']} ({item['hazard']})" for item in hazards)
         raise GitOpsError(f"public publication blocked: {summary}")
 
 
@@ -312,7 +316,9 @@ def bootstrap_project(
             ".",
             ":(exclude).adlc/evidence/**",
         )
-        output(runner, project_root, "git", "commit", "-m", "Initialize ADLC repository")
+        output(
+            runner, project_root, "git", "commit", "-m", "Initialize ADLC repository"
+        )
 
     origin = ensure_origin(project_root, config, runner)
     if existing_repository:
@@ -361,7 +367,9 @@ def publish_feature(
         runner, project_root, "git", "status", "--porcelain", required=False
     )
     if status:
-        raise GitOpsError("feature branch must be clean and committed before publication")
+        raise GitOpsError(
+            "feature branch must be clean and committed before publication"
+        )
     commit = output(runner, project_root, "git", "rev-parse", "HEAD")
     if not commit:
         raise GitOpsError("feature branch has no commit")
@@ -425,7 +433,9 @@ def publish_feature(
         number = details["number"]
         url = details["url"]
     except (json.JSONDecodeError, KeyError, TypeError) as error:
-        raise GitOpsError("GitHub CLI returned malformed pull-request context") from error
+        raise GitOpsError(
+            "GitHub CLI returned malformed pull-request context"
+        ) from error
     if not isinstance(number, int) or not isinstance(url, str):
         raise GitOpsError("GitHub CLI returned malformed pull-request context")
     return PublicationResult(origin, branch or "", commit or "", number, url)

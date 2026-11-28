@@ -31,13 +31,13 @@ The current development history is:
 * **V0.4** — automated Git/GitHub bootstrap, feature-branch publication, pull-request creation, and public-repository safety checks.
 * **V0.5** — added versioned ADLC bootstrap distribution so the reusable ADLC can be installed into projects without manually copying files.
 * **V0.6** — hardened deterministic quality gates, run provenance, evidence locality, traceability, retrospective workflow, PR title intent, and base-branch preparation.
-* **ASF V1 (proposed)** — evolves the ADLC into an Autonomous Software Factory. Specification pending approval; not yet implemented.
+* **ASF V1 (approved, in delivery)** — evolves the ADLC into an Autonomous Software Factory. Delivery step 1 (§13.1, "harden the reused core") is implemented: see [ASF core](#asf-core-delivery-step-1).
 
 ---
 
 ## Next: Autonomous Software Factory (ASF V1)
 
-> **Status:** proposed. The specification is [`specs/asf-v1.md`](specs/asf-v1.md) and is pending human approval. Everything below this section still describes the current V0.6 release.
+> **Status:** approved (2026-11-27). The specification is [`specs/asf-v1.md`](specs/asf-v1.md). Delivery step 1 replaced the V0.6 run lifecycle and evidence CLI with the `asf` core described in [ASF core](#asf-core-delivery-step-1); sections further below that describe V0.6 run commands are historical.
 
 The goal: a spec or goal goes in; tested, working, documented software comes out and lands on the base branch with verifiable evidence. The human decides what to build, answers one batch of up to four judgment questions, and steers on taste. Agents do the rest.
 
@@ -50,6 +50,58 @@ Planned design (see the spec for details):
 * **Modes:** Build (spec → landed software), Lab (multi-agent research against a measurable goals file), Maintain (scheduled), Release (decide first, then run unattended).
 
 Design basis: StrongDM Software Factory, Anthropic's long-running harness posts, OpenAI Symphony and harness engineering, GitHub Spec Kit, Superpowers, the `good-engineering` skill, Impeccable, and Tristan Manchester's "How I work with agents".
+
+---
+
+## ASF core (delivery step 1)
+
+Step 1 hardens the reused core. The deterministic core still lives in `.adlc/`
+and is driven by one command, `asf`, which is the only writer of run state.
+
+### Setup, run and verify
+
+```bash
+uv sync --frozen --extra dev                 # installs the locked `asf` entry point
+uv sync --project .adlc --frozen --extra dev # core verification environment
+uv run --frozen asf --help                   # or: python .adlc/asf_cli.py --help
+uv run --frozen asf tier                     # risk tier of the current change
+```
+
+Verify with the commands in [ADLC verification](#adlc-verification) and
+[Canonical repository development](#canonical-repository-development).
+
+### Commands
+
+| Command | Status |
+| --- | --- |
+| `asf run new --request-file F` | creates a run in `intake` |
+| `asf run show\|validate RUN` | state, and ledger plus evidence-hash validation |
+| `asf run transition RUN STATE [--reason R]` | takes one §8 edge; every guard checks executed facts |
+| `asf run resume RUN` | returns from `waiting-usage` or `escalated` to the prior state (escalated needs a human ruling) |
+| `asf spec record RUN PATH` | freezes the spec path and hash during `intake` |
+| `asf decision go RUN` | the human "go"; requires typing a random challenge on `/dev/tty` |
+| `asf gate run RUN [NAME...]` / `asf gate check RUN` | executes required gates; checks they passed for this exact `HEAD` and tree |
+| `asf tier [--label L] [--run-id RUN]` | computes the risk tier (§7) |
+| `asf evidence ...`, `asf lesson ...` | evidence attachment and candidate lessons |
+| `asf review record`, `asf land` | exit 3: not implemented (step 2) |
+| `asf holdout seal` / `asf audit` / `asf eval` | exit 3: not implemented (step 3 / 4 / 7) |
+
+### Guarantees
+
+* **State machine (§8).** `intake → awaiting-go → planning → sealing → building → reviewing → evaluating → hardening → landing → landed → learning → closed`, with the failure edges `reviewing|evaluating|hardening|landing → building` and `awaiting-go → intake`, plus `any → waiting-usage|escalated|abandoned`. Suspensions resume to the exact prior state. An exit whose facts belong to a later step (for example `planning → sealing`) fails closed with `not implemented (step N)`.
+* **Gates only from executed checks.** No command accepts an asserted pass: the V0.6 `gate`, `stage`, `verification`, `ci`, `merge-context`, `publish`, `close` and generic `decision` commands and the transition outcome argument are gone. A gate result must match its immutable execution record, the hash-chained ledger must be intact, and a result is stale once `HEAD` or the working-tree fingerprint changes. A gate that changes the tree it checks fails.
+* **Quality-gate weakening is a hard error** in preflight, `asf run new`, `asf gate run` and gate checks, compared against both the local and the `origin` base branch.
+* **Risk tier (§7)** is computed from changed paths (committed and uncommitted), labels (which can only raise it) and target (high-risk target branches, public-repository first publish). High-risk paths are configured in [`.asf/WORKFLOW.md`](.asf/WORKFLOW.md) (TOML front matter). The bundled default is in `.adlc/defaults/WORKFLOW.md`. Patterns are the union of a non-removable floor, the base-branch config and the working-tree config, so a change cannot lower its own tier.
+* **Hermetic tests.** Every test runs with an isolated `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM=1`, no inherited `GIT_*` variables, no hooks, no signing and an unusual default branch, so host Git configuration cannot change results.
+
+### Known limitations of step 1
+
+These are accepted by the specification for interactive runs on the Mac (§6.2 and §9: tampering "can't be prevented interactively" and is made detectable by `asf audit`):
+
+* **Human decisions are procedural.** An agent that allocates its own pseudo-terminal could answer the `/dev/tty` challenge. Sandboxed runs (step 3) and `asf audit` (step 4) close this.
+* **The core runs from the project's working tree.** `asf` executes `.adlc/asf_cli.py` from the checkout, so a change to the core can change its own checks. Such a change is always high risk (`.adlc/**` is in the non-removable floor). Making the core read-only to builders is step 3, and verifying attestations is step 4.
+* **Labels come from the caller** and can only raise the tier. `asf land` (step 2) reads the authoritative pull-request labels.
+* **Regression edges** (for example `landing → building`) need only a reason. They can never produce a pass.
 
 ---
 
@@ -493,10 +545,11 @@ Run ADLC tests:
 uv run --project .adlc --frozen pytest .adlc/tests
 ```
 
-Run ADLC linting:
+Run ADLC linting and the format check:
 
 ```bash
 uv run --project .adlc --frozen ruff check .adlc
+uv run --project .adlc --frozen ruff format --check .adlc
 ```
 
 Run ADLC type checking:
@@ -508,15 +561,18 @@ uv run --project .adlc --frozen mypy \
   .adlc/preflight.py \
   .adlc/adlc_config.py \
   .adlc/gitops.py
+uv run --project .adlc --frozen mypy --config-file .adlc/pyproject.toml \
+  .adlc/evidence.py .adlc/lifecycle.py .adlc/preflight.py .adlc/adlc_config.py \
+  .adlc/gitops.py .adlc/asf_cli.py .adlc/risk.py .adlc/human.py
 ```
 
 Required deterministic quality gates are executed through:
 
 ```bash
-python .adlc/evidence.py gate-run RUN_ID GATE_NAME
+asf gate run RUN_ID [GATE_NAME ...]
 ```
 
-`gate-run` records the exact command, execution mode, timestamps, exit code,
+`asf gate run` records the exact command, execution mode, timestamps, exit code,
 output, `HEAD`, branch, working-tree status, and a deterministic working-tree
 fingerprint. If `HEAD` or the fingerprint changes after execution, the gate is
 stale and must be rerun before it can authorize lifecycle progression.
@@ -555,10 +611,11 @@ Run bootstrap tests:
 uv run --frozen pytest
 ```
 
-Run all lint checks:
+Run all lint and format checks:
 
 ```bash
 uv run --frozen ruff check .
+uv run --frozen ruff format --check .
 ```
 
 Run canonical type checking:
@@ -566,11 +623,15 @@ Run canonical type checking:
 ```bash
 uv run --frozen mypy \
   src/adlc_bootstrap \
+  src/asf \
   .adlc/evidence.py \
   .adlc/lifecycle.py \
   .adlc/preflight.py \
   .adlc/adlc_config.py \
-  .adlc/gitops.py
+  .adlc/gitops.py \
+  .adlc/asf_cli.py \
+  .adlc/risk.py \
+  .adlc/human.py
 ```
 
 Build the bootstrap package:
@@ -579,10 +640,11 @@ Build the bootstrap package:
 uv build
 ```
 
-Test the CLI:
+Test the CLIs:
 
 ```bash
 uv run adlc-bootstrap --help
+uv run --frozen asf --help
 ```
 
 ---

@@ -76,9 +76,7 @@ def _run(command: list[str], cwd: Path | None = None) -> str:
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(
-        f".{path.name}.adlc-tmp-{uuid.uuid4().hex}"
-    )
+    temporary = path.with_name(f".{path.name}.adlc-tmp-{uuid.uuid4().hex}")
 
     try:
         temporary.write_bytes(data)
@@ -110,18 +108,14 @@ def _load_manifest(source_root: Path) -> dict[str, Any]:
             "bootstrap manifest is missing from the ADLC source"
         ) from error
     except json.JSONDecodeError as error:
-        raise BootstrapError(
-            f"invalid bootstrap manifest: {error.msg}"
-        ) from error
+        raise BootstrapError(f"invalid bootstrap manifest: {error.msg}") from error
 
     if not isinstance(manifest, dict):
         raise BootstrapError("bootstrap manifest must contain an object")
 
     managed = manifest.get("managed_paths")
     if not isinstance(managed, list) or not managed:
-        raise BootstrapError(
-            "bootstrap manifest contains no managed paths"
-        )
+        raise BootstrapError("bootstrap manifest contains no managed paths")
 
     return manifest
 
@@ -139,18 +133,14 @@ def _collect_plan(
             raise BootstrapError("invalid managed-path entry")
 
         source_relative = _safe_relative_path(str(item["source"]))
-        destination_relative = _safe_relative_path(
-            str(item["destination"])
-        )
+        destination_relative = _safe_relative_path(str(item["destination"]))
 
         excludes = [str(value) for value in item.get("exclude", [])]
 
         source = source_root / source_relative
 
         if not source.exists():
-            raise BootstrapError(
-                f"managed source does not exist: {source_relative}"
-            )
+            raise BootstrapError(f"managed source does not exist: {source_relative}")
 
         if source.is_symlink():
             raise BootstrapError(
@@ -163,9 +153,7 @@ def _collect_plan(
 
         for candidate in sorted(source.rglob("*")):
             if candidate.is_symlink():
-                raise BootstrapError(
-                    f"managed source contains symlink: {candidate}"
-                )
+                raise BootstrapError(f"managed source contains symlink: {candidate}")
 
             if not candidate.is_file():
                 continue
@@ -218,10 +206,7 @@ def _check_conflicts(
 
     if conflicts:
         formatted = "\n".join(f"  - {item}" for item in conflicts)
-        raise BootstrapError(
-            "bootstrap would overwrite existing files:\n"
-            f"{formatted}"
-        )
+        raise BootstrapError(f"bootstrap would overwrite existing files:\n{formatted}")
 
 
 def _merge_gitignore(
@@ -230,23 +215,11 @@ def _merge_gitignore(
 ) -> None:
     path = target / ".gitignore"
 
-    existing = (
-        path.read_text(encoding="utf-8")
-        if path.exists()
-        else ""
-    )
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
 
-    current = {
-        line.strip()
-        for line in existing.splitlines()
-        if line.strip()
-    }
+    current = {line.strip() for line in existing.splitlines() if line.strip()}
 
-    additions = [
-        entry
-        for entry in entries
-        if entry not in current
-    ]
+    additions = [entry for entry in entries if entry not in current]
 
     if not additions:
         return
@@ -275,9 +248,7 @@ def install_from_checkout(
     target_existed = target.exists()
 
     if target.exists() and not target.is_dir():
-        raise BootstrapError(
-            f"target is not a directory: {target}"
-        )
+        raise BootstrapError(f"target is not a directory: {target}")
 
     target.mkdir(parents=True, exist_ok=True)
 
@@ -291,24 +262,15 @@ def install_from_checkout(
     if not version_file.is_file():
         raise BootstrapError("ADLC VERSION file is missing")
 
-    adlc_version = version_file.read_text(
-        encoding="utf-8"
-    ).strip()
+    adlc_version = version_file.read_text(encoding="utf-8").strip()
 
-    ignore_entries = [
-        str(value)
-        for value in manifest.get("gitignore_entries", [])
-    ]
+    ignore_entries = [str(value) for value in manifest.get("gitignore_entries", [])]
 
     created_files: list[Path] = []
 
     gitignore = target / ".gitignore"
     gitignore_existed = gitignore.exists()
-    gitignore_before = (
-        gitignore.read_bytes()
-        if gitignore_existed
-        else None
-    )
+    gitignore_before = gitignore.read_bytes() if gitignore_existed else None
 
     try:
         for source, relative in plan:
@@ -323,8 +285,7 @@ def install_from_checkout(
         _merge_gitignore(target, ignore_entries)
 
         hashes = {
-            relative.as_posix(): _sha256(target / relative)
-            for _, relative in plan
+            relative.as_posix(): _sha256(target / relative) for _, relative in plan
         }
 
         install_record: dict[str, Any] = {
@@ -388,9 +349,7 @@ def bootstrap_from_git(
     source_repository: str,
     source_ref: str,
 ) -> dict[str, Any]:
-    with tempfile.TemporaryDirectory(
-        prefix="adlc-bootstrap-"
-    ) as temporary_directory:
+    with tempfile.TemporaryDirectory(prefix="adlc-bootstrap-") as temporary_directory:
         checkout = Path(temporary_directory) / "source"
 
         _run(
@@ -479,14 +438,8 @@ def main() -> None:
             f"adlc-bootstrap: {error}\n",
         )
 
-    print(
-        f"Installed {result['adlc_version']} "
-        f"into {Path(args.target).resolve()}"
-    )
-    print(
-        f"Source: {result['source_repository']} "
-        f"@ {result['source_ref']}"
-    )
+    print(f"Installed {result['adlc_version']} into {Path(args.target).resolve()}")
+    print(f"Source: {result['source_repository']} @ {result['source_ref']}")
 
 
 if __name__ == "__main__":
