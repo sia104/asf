@@ -726,10 +726,11 @@ def cited_article(
             "rulings must cite the approved constitution, but it is weakened: "
             + "; ".join(findings)
         )
-    # Citation authority is what has landed: origin's verified base when there
-    # is one (a local base may hold unpublished amendments), plus the core's
-    # inherited articles. The weakening check above still uses every ref.
-    published = [ref for ref in refs if ref.startswith("refs/remotes/")] or refs
+    # Citation authority is what has landed: origin's verified base (a local
+    # base may hold unpublished amendments) plus the core's inherited articles.
+    # Without a verified origin only inherited articles can be cited. The
+    # weakening check above still uses every ref.
+    published = [ref for ref in refs if ref.startswith("refs/remotes/")]
     try:
         return require_article(
             project_root, article, approved_digests(project_root, published, root)

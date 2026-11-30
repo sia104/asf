@@ -546,12 +546,12 @@ def test_rulings_must_cite_an_existing_constitution_article(tmp_path: Path) -> N
     assert [(item["article"], item["actor"]) for item in recorded] == [("A8", "agent")]
     assert re.fullmatch(r"[0-9a-f]{64}", recorded[0]["article_sha256"])
 
-    # A ruling record without an article is rejected when the ledger is read.
-    def strip_article(value: dict[str, Any]) -> None:
-        del value["rulings"][0]["article"]
-
+    # A stored ruling without an article fails the validation every read runs
+    # (load_run -> load_manifest -> validate_manifest).
+    stored = manifest(repo, run_id)
+    del stored["rulings"][0]["article"]
     with pytest.raises(evidence.EvidenceError, match="cites no constitution article"):
-        evidence.update_manifest(repo / ".adlc", run_id, strip_article)
+        evidence.validate_manifest(stored, run_id)
 
     # A human ruling recorded before rulings cited articles (a run without the
     # "rulings" list) stays readable; a current run's ruling must cite one.
@@ -620,6 +620,22 @@ def test_an_unpublished_local_base_article_cannot_be_cited(tmp_path: Path) -> No
     )
     assert refused.returncode == 2
     assert f"article {added} is not approved on the base branch" in refused.stderr
+    # Without a verified origin, only the core's inherited articles are citable.
+    command("git", "remote", "remove", "origin", cwd=repo)
+    offline = asf(
+        repo,
+        "ruling",
+        "record",
+        run_id,
+        "--article",
+        added,
+        "--summary",
+        "s",
+        check=False,
+    )
+    assert offline.returncode == 2
+    assert f"article {added} is not approved on the base branch" in offline.stderr
+    asf(repo, "ruling", "record", run_id, "--article", "A1", "--summary", "s")
 
     asf(repo, "run", "transition", run_id, "escalated", "--reason", "bound hit")
     unruled = asf(repo, "run", "resume", run_id, check=False)
