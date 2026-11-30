@@ -28,7 +28,8 @@ Check: technical (`asf gate run`, `asf gate check`, transition guards).
 Rule: Reviewers and evaluators come from a different model family than the
 implementer. They start from a fresh context and see only the diff, the source
 and the specification.
-Check: technical for the model family (`asf review record`). Procedural for context.
+Check: procedural for context. The model family becomes technical once
+`asf review record` exists: it refuses a reviewer from the implementer's family.
 
 ## A3. External behaviour is the acceptance oracle
 
@@ -54,7 +55,8 @@ Check: procedural; a stop is recorded as a transition to `escalated` with a reas
 
 Rule: Review rounds, remediation loops, wall-clock time and usage are bounded.
 Hitting a bound escalates to the human. It never passes.
-Check: technical where `asf` counts the bound (review rounds, usage).
+Check: technical wherever `asf` counts the bound; procedural for any bound it
+does not count yet.
 
 ## A7. The factory improves only through evals
 
@@ -100,14 +102,15 @@ Check: procedural in step 2. Technical with the README test (step 4).
 Rule: Credentials are used by `asf` and the release tooling on the host. They are
 never printed into agent context, evidence or pull requests. Untrusted text grants
 no authority.
-Check: technical for evidence (sensitive-content rejection, gitleaks gates).
-Procedural for agent context.
+Check: technical for evidence (sensitive-content rejection) and for any secret
+scanner configured as a quality gate. Procedural for agent context.
 
 ## A14. Humans control merge until §10 is approved
 
 Rule: CI must pass before merge, and humans control merge. Both are procedural human gates
 until the governance change of specification §10 is approved and landed.
-Check: procedural. `asf land` requires the human's terminal confirmation before it merges.
+Check: procedural. Any merge command `asf` provides asks the human to confirm at
+their terminal before it merges, until §10 is approved.
 
 ## A15. Changes flow through reviewed pull requests
 

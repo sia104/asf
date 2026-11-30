@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,8 +18,10 @@ CONSTITUTION_FILE = "CONSTITUTION.md"
 VERSION_LINE = re.compile(r"^Version: (\d+\.\d+\.\d+)\s*$", re.M)
 ARTICLE_HEADING = re.compile(r"^## (A[1-9][0-9]*)\. (\S.*)$")
 ARTICLE_ID = re.compile(r"^A[1-9][0-9]*$")
-# Constructs that can hide text from a reader while the parser still sees it.
-HIDING_CONSTRUCTS = re.compile(r"<!--|-->|^\s*(?:```|~~~)|<(?:details|script|style)\b")
+# Raw HTML and code fences can hide text from a reader while the parser still
+# sees it, so the constitution is plain Markdown only.
+HIDING_CONSTRUCTS = re.compile(r"<[A-Za-z/!?]|^\s*(?:```|~~~)")
+REGULAR_MODES = (b"100644", b"100755")
 
 
 class ConstitutionError(ValueError):
@@ -35,8 +38,8 @@ def parse_constitution(text: str, source: str = CONSTITUTION_FILE) -> Constituti
     for number, line in enumerate(text.splitlines(), start=1):
         if HIDING_CONSTRUCTS.search(line):
             raise ConstitutionError(
-                f"{source} line {number}: comments, code fences and collapsible or "
-                "script blocks are not allowed (they can hide articles)"
+                f"{source} line {number}: raw HTML (including comments) and code "
+                "fences are not allowed (they can hide articles)"
             )
     version = VERSION_LINE.search(text)
     if version is None:
@@ -63,42 +66,70 @@ def parse_constitution(text: str, source: str = CONSTITUTION_FILE) -> Constituti
     return Constitution(version.group(1), normalized)
 
 
+def _decode(data: bytes, source: str) -> str:
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ConstitutionError(f"{source} is not valid UTF-8") from error
+
+
 def load_constitution(project_root: Path) -> Constitution:
     path = project_root / CONSTITUTION_FILE
     if path.is_symlink():
         raise ConstitutionError(f"{CONSTITUTION_FILE} must be a regular file")
     try:
-        text = path.read_text(encoding="utf-8")
+        data = path.read_bytes()
     except FileNotFoundError as error:
         raise ConstitutionError(f"missing {CONSTITUTION_FILE}") from error
-    return parse_constitution(text)
+    except OSError as error:
+        raise ConstitutionError(f"cannot read {CONSTITUTION_FILE}") from error
+    return parse_constitution(_decode(data, CONSTITUTION_FILE))
 
 
-def _git(project_root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+def _git(project_root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         ("git", *arguments),
         cwd=project_root,
         capture_output=True,
-        text=True,
         timeout=30,
         check=False,
     )
 
 
-def base_constitution(project_root: Path, ref: str) -> Constitution | None:
-    """The constitution of ``ref``; ``None`` only if the ref provably has none."""
+def _blob(project_root: Path, mode: bytes, blob: bytes, source: str) -> Constitution:
+    if mode not in REGULAR_MODES:
+        raise ConstitutionError(f"{source} is not a regular file")
+    content = _git(project_root, "cat-file", "blob", blob.decode("ascii"))
+    if content.returncode != 0:
+        raise ConstitutionError(f"cannot read {source}")
+    return parse_constitution(_decode(content.stdout, source), source)
+
+
+def tree_constitution(project_root: Path, ref: str) -> Constitution | None:
+    """The constitution committed at ``ref``; ``None`` only if provably absent."""
     listing = _git(project_root, "ls-tree", "-z", ref, "--", CONSTITUTION_FILE)
     if listing.returncode != 0:
         raise ConstitutionError(f"cannot read the tree of {ref}")
     if not listing.stdout:
-        return None  # the base has no constitution yet: this change adds it
-    mode, kind, rest = listing.stdout.split(" ", 2)
-    if mode != "100644" or kind != "blob":
+        return None
+    mode, kind, blob = listing.stdout.split(b"\t", 1)[0].split(b" ")
+    if kind != b"blob":
         raise ConstitutionError(f"{ref}:{CONSTITUTION_FILE} is not a regular file")
-    blob = _git(project_root, "cat-file", "blob", rest.split("\t", 1)[0])
-    if blob.returncode != 0:
-        raise ConstitutionError(f"cannot read {ref}:{CONSTITUTION_FILE}")
-    return parse_constitution(blob.stdout, f"{ref}:{CONSTITUTION_FILE}")
+    return _blob(project_root, mode, blob, f"{ref}:{CONSTITUTION_FILE}")
+
+
+def index_constitution(project_root: Path) -> Constitution | None:
+    """The staged constitution; ``None`` only if it is not in the index."""
+    listing = _git(project_root, "ls-files", "-s", "-z", "--", CONSTITUTION_FILE)
+    if listing.returncode != 0:
+        raise ConstitutionError("cannot read the index")
+    entries = [item for item in listing.stdout.split(b"\0") if item]
+    if not entries:
+        return None
+    if len(entries) != 1:
+        raise ConstitutionError(f"{CONSTITUTION_FILE} has unresolved index entries")
+    mode, blob, _stage = entries[0].split(b"\t", 1)[0].split(b" ")
+    return _blob(project_root, mode, blob, f"the staged {CONSTITUTION_FILE}")
 
 
 def require_article(project_root: Path, article: str | None) -> str:
@@ -114,23 +145,47 @@ def require_article(project_root: Path, article: str | None) -> str:
 
 
 def constitution_weakening(project_root: Path, refs: list[str]) -> list[str]:
-    """Describe every article of a base ref that is removed or changed."""
-    try:
-        current = load_constitution(project_root)
-    except ConstitutionError as error:
-        return [str(error)]
+    """Describe every base article removed or changed in the candidate.
+
+    The candidate is the working tree, the index and the commit at ``HEAD``: a
+    commit that weakens an article fails even if the working copy restores it.
+    """
     findings: list[str] = []
+    candidates: dict[str, Constitution | None] = {}
+    readers: list[tuple[str, Callable[[], Constitution | None]]] = [
+        ("working tree", lambda: load_constitution(project_root)),
+        ("index", lambda: index_constitution(project_root)),
+    ]
+    if _git(project_root, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0:
+        readers.append(("HEAD commit", lambda: tree_constitution(project_root, "HEAD")))
+    for label, reader in readers:
+        try:
+            candidates[label] = reader()
+        except ConstitutionError as error:
+            findings.append(str(error))
+    if findings:
+        return findings
     for ref in refs:
         try:
-            base = base_constitution(project_root, ref)
+            base = tree_constitution(project_root, ref)
         except ConstitutionError as error:
             findings.append(str(error))
             continue
         if base is None:
-            continue
-        for article_id, body in base.articles.items():
-            if article_id not in current.articles:
-                findings.append(f"article {article_id} of {ref} was removed")
-            elif current.articles[article_id] != body:
-                findings.append(f"article {article_id} of {ref} was changed")
+            continue  # the base has no constitution yet: this change adds it
+        for label, candidate in candidates.items():
+            if candidate is None:
+                findings.append(
+                    f"the {label} has no {CONSTITUTION_FILE} but {ref} does"
+                )
+                continue
+            for article_id, body in base.articles.items():
+                if article_id not in candidate.articles:
+                    findings.append(
+                        f"article {article_id} of {ref} was removed in the {label}"
+                    )
+                elif candidate.articles[article_id] != body:
+                    findings.append(
+                        f"article {article_id} of {ref} was changed in the {label}"
+                    )
     return findings

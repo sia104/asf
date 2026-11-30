@@ -627,15 +627,23 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
         if gate.get("source") != GATE_SOURCE:
             raise EvidenceError("quality gate results must come from asf gate run")
     require_list(manifest["risk_assessments"], "risk_assessments")
+    citations_start = manifest.get("citations_from_decision", 0)
+    if not isinstance(citations_start, int) or citations_start < 0:
+        raise EvidenceError("citations_from_decision must be a non-negative integer")
     for index, decision_value in enumerate(
         require_list(manifest["human_decisions"], "human_decisions")
     ):
         decision = require_mapping(decision_value, f"human_decisions[{index}]")
         if decision.get("actor") != "human" or not decision.get("provenance"):
             raise EvidenceError(f"human_decisions[{index}] lacks verified provenance")
-        # Runs created since rulings cite articles carry a "rulings" list; a
-        # human ruling recorded before that has no article and stays readable.
-        if decision.get("kind") == "ruling" and "rulings" in manifest:
+        # Rulings recorded before citations were required have no article and
+        # stay readable: a run created since then has a "rulings" list, and a
+        # legacy run records where citations start when it gains one.
+        if (
+            decision.get("kind") == "ruling"
+            and "rulings" in manifest
+            and index >= citations_start
+        ):
             validate_ruling_article(decision, f"human_decisions[{index}]")
     for index, ruling_value in enumerate(
         require_list(manifest.get("rulings", []), "rulings")
@@ -1732,7 +1740,10 @@ def ruling_record(
     def record(manifest: dict[str, Any]) -> None:
         state = require_open_run(manifest)
         ensure_evidence_refs(manifest, references)
-        manifest.setdefault("rulings", []).append(
+        if "rulings" not in manifest:  # a run created before rulings cited articles
+            manifest["rulings"] = []
+            manifest["citations_from_decision"] = len(manifest["human_decisions"])
+        manifest["rulings"].append(
             {
                 "actor": "agent",
                 "article": article,

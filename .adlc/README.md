@@ -134,7 +134,7 @@ Typical configuration:
 ```json
 {
   "base_branch": "master",
-  "repository_visibility": "public"
+  "repository_visibility": "private"
 }
 ```
 
@@ -153,7 +153,7 @@ public
 private
 ```
 
-The current installation defaults to `public`.
+The current installation defaults to `private` (ASF V1 §9). `public` is an explicit opt-in for a project meant to be published.
 
 ---
 

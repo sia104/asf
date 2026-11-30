@@ -535,6 +535,18 @@ def test_rulings_must_cite_an_existing_constitution_article(tmp_path: Path) -> N
     evidence.validate_manifest(old_run, run_id)
     with pytest.raises(evidence.EvidenceError, match="cites no constitution article"):
         evidence.validate_manifest({**old_run, "rulings": []}, run_id)
+    # The first agent ruling of a legacy run is accepted; citations start there.
+    legacy_id = create_run(repo, tmp_path, "legacy-run")
+
+    def make_legacy(value: dict[str, Any]) -> None:
+        del value["rulings"]
+        value["human_decisions"].append(legacy)
+
+    evidence.update_manifest(repo / ".adlc", legacy_id, make_legacy)
+    asf(repo, "ruling", "record", legacy_id, "--article", "A4", "--summary", "s")
+    upgraded = manifest(repo, legacy_id)
+    assert upgraded["citations_from_decision"] == 1
+    assert [item["article"] for item in upgraded["rulings"]] == ["A4"]
 
     asf(repo, "run", "transition", run_id, "escalated", "--reason", "bound hit")
     unruled = asf(repo, "run", "resume", run_id, check=False)
@@ -565,11 +577,33 @@ def test_constitution_articles_may_be_added_but_not_removed_or_changed(
         blocked = asf(repo, "gate", "run", run_id, check=False)
         assert blocked.returncode == 2
         assert f"article {finding} of refs/heads/master was" in blocked.stderr
-    # Hidden articles: a comment keeps the parser's view but hides the text.
-    constitution.write_text(original.replace("## A1.", "<!--\n## A1."), "utf-8")
-    hidden = asf(repo, "gate", "run", run_id, check=False)
-    assert hidden.returncode == 2
-    assert "comments, code fences" in hidden.stderr
+    # Hidden articles: raw HTML keeps the parser's view but hides the text.
+    for opener in ("<!--", "<DETAILS>", "<Details open>", "```"):
+        constitution.write_text(
+            original.replace("## A1.", f"{opener}\n## A1."), "utf-8"
+        )
+        hidden = asf(repo, "gate", "run", run_id, check=False)
+        assert hidden.returncode == 2
+        assert "raw HTML (including comments) and code fences" in hidden.stderr
+    constitution.write_bytes(original.encode("utf-16"))
+    undecodable = asf(repo, "gate", "run", run_id, check=False)
+    assert undecodable.returncode == 2
+    assert "CONSTITUTION.md is not valid UTF-8" in undecodable.stderr
+    # A commit that weakens an article fails even if the working copy restores it.
+    constitution.write_text(original.split("## A14.")[0], encoding="utf-8")
+    command("git", "commit", "-qam", "drop A14", cwd=repo)
+    constitution.write_text(original, encoding="utf-8")
+    command("git", "add", "CONSTITUTION.md", cwd=repo)
+    committed = asf(repo, "gate", "run", run_id, check=False)
+    assert committed.returncode == 2
+    assert "article A14 of refs/heads/master was removed in the HEAD" in (
+        committed.stderr
+    )
+    command("git", "commit", "-qm", "restore A14", cwd=repo)
+    # An executable bit is still a regular file.
+    command("git", "update-index", "--chmod=+x", "CONSTITUTION.md", cwd=repo)
+    command("git", "commit", "-qm", "mode", cwd=repo)
+    assert asf(repo, "gate", "run", run_id).returncode == 0
     # A symlink would let the checked text change outside Git's view.
     outside = tmp_path / "outside.md"
     outside.write_text(original, encoding="utf-8")
@@ -587,10 +621,14 @@ def test_constitution_articles_may_be_added_but_not_removed_or_changed(
 def test_unreadable_base_constitution_is_not_treated_as_absent(
     tmp_path: Path,
 ) -> None:
-    from constitution import base_constitution, constitution_weakening
+    from constitution import (
+        ConstitutionError,
+        constitution_weakening,
+        tree_constitution,
+    )
 
     repo = make_repository(tmp_path)
-    assert base_constitution(repo, "refs/heads/master") is not None
+    assert tree_constitution(repo, "refs/heads/master") is not None
     assert constitution_weakening(repo, ["refs/heads/no-such-ref"]) == [
         "cannot read the tree of refs/heads/no-such-ref"
     ]
@@ -598,9 +636,9 @@ def test_unreadable_base_constitution_is_not_treated_as_absent(
     loose = repo / ".git" / "objects" / blob[:2] / blob.strip()[2:]
     loose.chmod(0o644)
     loose.unlink()  # the tree still lists the file, but its blob is gone
-    assert constitution_weakening(repo, ["refs/heads/master"]) == [
-        "cannot read refs/heads/master:CONSTITUTION.md"
-    ]
+    with pytest.raises(ConstitutionError, match="cannot read refs/heads/master:"):
+        tree_constitution(repo, "refs/heads/master")
+    assert constitution_weakening(repo, ["refs/heads/master"])  # fails closed
 
 
 def test_any_open_state_can_be_abandoned_and_then_accepts_nothing(
