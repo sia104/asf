@@ -112,6 +112,12 @@ branch (or the defaults) and the working tree.
 * **Size budget.** `asf size` measures from the merge base with the base branch,
   or with `--base REF` for a stacked PR. `building → reviewing` is refused when
   the change is over budget.
+* **Usage ledger.** `asf usage record RUN --role R --provider P --window-used F
+  [--turns N]` records subscription usage per role and run. At or over
+  `usage.pause_at` the run enters `waiting-usage`, and `asf usage check RUN`
+  exits 1, so no new agent turns start. `asf run resume` is refused until usage
+  for that provider is recorded below the threshold, after the window resets. The
+  numbers come from the provider's own usage display, so this check is procedural.
 * **Deterministic checks first.** gitleaks (history and working tree) and
   Semgrep (`p/default`) are required quality gates, so the existing
   `building → reviewing` guard refuses review while the verify gates or the fast
