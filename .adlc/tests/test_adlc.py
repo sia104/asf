@@ -479,6 +479,7 @@ def test_escalation_resumes_only_on_a_human_ruling(tmp_path: Path) -> None:
     status, output = asf_with_terminal(repo, "run", "resume", run_id, "--article", "A6")
     assert status == 0, output
     assert "Escalation reason: bound hit" in output
+    assert "Cited article: A6. Everything is bounded" in output
     value = manifest(repo, run_id)
     assert value["lifecycle"]["current_state"] == "waiting-usage"
     assert value["human_decisions"][-1]["kind"] == "ruling"
@@ -579,6 +580,46 @@ def test_rulings_must_cite_an_existing_constitution_article(tmp_path: Path) -> N
     upgraded = manifest(repo, legacy_id)
     assert upgraded["citations_from_decision"] == 1
     assert [item["article"] for item in upgraded["rulings"]] == ["A4"]
+
+    # A legacy run's first cited ruling may come from a human resume instead.
+    resumed_id = create_run(repo, tmp_path, "legacy-resumed")
+    evidence.update_manifest(repo / ".adlc", resumed_id, make_legacy)
+    asf(repo, "run", "transition", resumed_id, "escalated", "--reason", "bound")
+    status, output = asf_with_terminal(
+        repo, "run", "resume", resumed_id, "--article", "A6"
+    )
+    assert status == 0, output
+    resumed = manifest(repo, resumed_id)
+    assert resumed["citations_from_decision"] == 1
+    assert resumed["rulings"] == []
+    assert resumed["human_decisions"][-1]["article"] == "A6"
+
+
+def test_an_unpublished_local_base_article_cannot_be_cited(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    added = unused_article(repo)
+    constitution = repo / "CONSTITUTION.md"
+    constitution.write_text(
+        constitution.read_text(encoding="utf-8")
+        + f"\n## {added}. Local amendment\n\nRule: unpublished.\n",
+        encoding="utf-8",
+    )
+    command("git", "commit", "-qam", "local amendment, not pushed", cwd=repo)
+    command("git", "switch", "-c", "feature/cite", cwd=repo)
+    refused = asf(
+        repo,
+        "ruling",
+        "record",
+        run_id,
+        "--article",
+        added,
+        "--summary",
+        "s",
+        check=False,
+    )
+    assert refused.returncode == 2
+    assert f"article {added} is not approved on the base branch" in refused.stderr
 
     asf(repo, "run", "transition", run_id, "escalated", "--reason", "bound hit")
     unruled = asf(repo, "run", "resume", run_id, check=False)

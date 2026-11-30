@@ -43,6 +43,7 @@ from constitution import (
     approved_digests,
     constitution_weakening,
     inherited_weakening,
+    load_constitution,
     ref_weakening,
     require_article,
 )
@@ -725,12 +726,25 @@ def cited_article(
             "rulings must cite the approved constitution, but it is weakened: "
             + "; ".join(findings)
         )
+    # Citation authority is what has landed: origin's verified base when there
+    # is one (a local base may hold unpublished amendments), plus the core's
+    # inherited articles. The weakening check above still uses every ref.
+    published = [ref for ref in refs if ref.startswith("refs/remotes/")] or refs
     try:
         return require_article(
-            project_root, article, approved_digests(project_root, refs, root)
+            project_root, article, approved_digests(project_root, published, root)
         )
     except ConstitutionError as error:
         raise EvidenceError(str(error)) from error
+
+
+def article_heading(project_root: Path, article: str) -> str:
+    """The cited article's heading line, shown to the human who confirms it."""
+    try:
+        text = load_constitution(project_root).articles[article]
+    except (ConstitutionError, KeyError) as error:
+        raise EvidenceError(f"cannot show article {article}") from error
+    return text.split("\n", 1)[0].removeprefix("## ")
 
 
 def load_manifest(root: Path, run_id: str) -> dict[str, Any]:
@@ -1707,6 +1721,10 @@ def transition_run(
                 state.visit,
             ):
                 raise EvidenceError("run state changed while awaiting confirmation")
+            if decision.get("kind") == "ruling" and "rulings" not in manifest:
+                # A legacy run's first cited ruling starts its citation boundary.
+                manifest["rulings"] = []
+                manifest["citations_from_decision"] = len(manifest["human_decisions"])
             manifest["human_decisions"].append(decision)
         enforce_transition(manifest, state, target, reason, root, project_root)
         if tree_bound and repository_state(project_root) != snapshot:
@@ -1754,7 +1772,8 @@ def resume_run(
         try:
             provenance = confirm_human(
                 f"Human ruling for run {run_id}: resume from escalated to {target}.\n"
-                f"Escalation reason: {escalation}"
+                f"Escalation reason: {escalation}\n"
+                f"Cited article: {article_heading(project_root, article)}"
             )
         except HumanConfirmationError as error:
             raise EvidenceError(str(error)) from error
