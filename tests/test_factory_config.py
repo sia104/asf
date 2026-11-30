@@ -61,3 +61,22 @@ def test_factory_defaults_to_private_and_ships_its_constitution() -> None:
     factory = load_constitution(PROJECT_ROOT)
     assert shipped["version"] == factory.version
     assert shipped["articles"] == article_digests(factory)
+
+
+ROLE_SKILLS = (
+    "asf-clarify",
+    "asf-plan",
+    "asf-implement",
+    "asf-debug",
+    "asf-verify",
+    "asf-review",
+)
+
+
+@pytest.mark.parametrize("name", ROLE_SKILLS)
+def test_step_2_role_skills_exist_and_load_the_constitution(name: str) -> None:
+    text = (PROJECT_ROOT / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
+    header = text.split("---", 2)[1]
+    assert f"\nname: {name}\n" in header
+    assert "\ndescription: " in header
+    assert "CONSTITUTION.md" in text
