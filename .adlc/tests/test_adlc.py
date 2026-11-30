@@ -578,6 +578,37 @@ def test_constitution_articles_may_be_added_but_not_removed_or_changed(
     assert "missing CONSTITUTION.md" in missing.stderr
 
 
+def test_run_new_refuses_a_weakened_constitution_before_committing(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "fresh"
+    repo.mkdir()
+    shutil.copytree(
+        PROJECT_ROOT / ".adlc",
+        repo / ".adlc",
+        ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
+    )
+    shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
+    text = (PROJECT_ROOT / "CONSTITUTION.md").read_text(encoding="utf-8")
+    (repo / "CONSTITUTION.md").write_text(text.split("## A14.")[0], "utf-8")
+    request = tmp_path / "request.txt"
+    request.write_text("Build it.\n", encoding="utf-8")
+    result = asf(repo, "run", "new", "--request-file", str(request), check=False)
+    assert result.returncode == 2
+    assert "inherited article A14 was removed" in result.stderr
+    assert not (repo / ".git").exists()  # nothing committed, nothing published
+
+
+def test_article_digests_keep_markdown_structure() -> None:
+    from constitution import article_digests, parse_constitution
+
+    nested = "Version: 1.0.0\n\n## A1. R\n\n- export banned\n  - unless approved\n"
+    flat = nested.replace("  - unless", "- unless")
+    assert article_digests(parse_constitution(nested)) != article_digests(
+        parse_constitution(flat)
+    )
+
+
 def test_inherited_articles_guard_a_projects_first_commit(tmp_path: Path) -> None:
     from constitution import constitution_weakening
 

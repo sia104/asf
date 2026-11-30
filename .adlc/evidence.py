@@ -37,6 +37,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from adlc_config import ConfigError, load_config
+from constitution import inherited_weakening
 from gitops import GitOpsError, bootstrap_project
 from human import HumanConfirmationError, confirm_human
 from lifecycle import (
@@ -869,6 +870,14 @@ def create_run(args: argparse.Namespace) -> None:
                 "first publication of the base branch is high risk and is not done "
                 "by `asf run new` (a public repository, or an existing origin whose "
                 "visibility cannot be verified); publish the base branch explicitly"
+            )
+        # The inherited articles are checked before bootstrap can commit or
+        # publish anything, so a weakened constitution never reaches the base.
+        inherited = inherited_weakening(project_root, root)
+        if inherited:
+            raise EvidenceError(
+                f"the constitution is weakened ({'; '.join(inherited)}); "
+                "nothing was committed or published"
             )
         bootstrap_project(project_root, config)
     except (ConfigError, GitOpsError) as error:

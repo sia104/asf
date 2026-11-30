@@ -80,8 +80,10 @@ def parse_constitution(text: str, source: str = CONSTITUTION_FILE) -> Constituti
             current.append(line.rstrip())
     if not articles:
         raise ConstitutionError(f"{source} defines no articles")
+    # Only trailing whitespace and surrounding blank lines are dropped: leading
+    # indentation and blank lines carry Markdown structure (nesting, lists).
     normalized = {
-        key: "\n".join(" ".join(part.split()) for part in lines if part.strip())
+        key: "\n".join(part.rstrip() for part in lines).strip("\n")
         for key, lines in articles.items()
     }
     return Constitution(version.group(1), normalized)
@@ -114,13 +116,16 @@ def read_constitution(path: Path, label: str) -> Constitution:
 
 
 def _git(project_root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        ("git", *arguments),
-        cwd=project_root,
-        capture_output=True,
-        timeout=30,
-        check=False,
-    )
+    try:
+        return subprocess.run(
+            ("git", *arguments),
+            cwd=project_root,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ConstitutionError(f"git {arguments[0]} failed: {error}") from error
 
 
 def _blob(project_root: Path, mode: bytes, blob: bytes, source: str) -> Constitution:
@@ -205,6 +210,21 @@ def require_article(project_root: Path, article: str | None) -> tuple[str, str]:
     return article, digests[article]
 
 
+def inherited_weakening(project_root: Path, core_root: Path) -> list[str]:
+    """Inherited articles missing or changed in the working tree (before Git)."""
+    try:
+        inherited = inherited_articles(core_root)
+        current = article_digests(load_constitution(project_root))
+    except ConstitutionError as error:
+        return [str(error)]
+    return [
+        f"inherited article {article_id} was "
+        f"{'removed' if article_id not in current else 'changed'}"
+        for article_id, digest in sorted(inherited.items())
+        if current.get(article_id) != digest
+    ]
+
+
 def constitution_weakening(
     project_root: Path, refs: list[str], core_root: Path
 ) -> list[str]:
@@ -226,7 +246,11 @@ def constitution_weakening(
         ("working tree", lambda: load_constitution(project_root)),
         ("index", lambda: index_constitution(project_root)),
     ]
-    if _git(project_root, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0:
+    try:
+        head = _git(project_root, "rev-parse", "--verify", "--quiet", "HEAD")
+    except ConstitutionError as error:
+        return [str(error)]
+    if head.returncode == 0:
         readers.append(("HEAD commit", lambda: tree_constitution(project_root, "HEAD")))
     for label, reader in readers:
         try:
