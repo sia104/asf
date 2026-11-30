@@ -17,6 +17,8 @@ CONSTITUTION_FILE = "CONSTITUTION.md"
 VERSION_LINE = re.compile(r"^Version: (\d+\.\d+\.\d+)\s*$", re.M)
 ARTICLE_HEADING = re.compile(r"^## (A[1-9][0-9]*)\. (\S.*)$")
 ARTICLE_ID = re.compile(r"^A[1-9][0-9]*$")
+# Constructs that can hide text from a reader while the parser still sees it.
+HIDING_CONSTRUCTS = re.compile(r"<!--|-->|^\s*(?:```|~~~)|<(?:details|script|style)\b")
 
 
 class ConstitutionError(ValueError):
@@ -30,6 +32,12 @@ class Constitution:
 
 
 def parse_constitution(text: str, source: str = CONSTITUTION_FILE) -> Constitution:
+    for number, line in enumerate(text.splitlines(), start=1):
+        if HIDING_CONSTRUCTS.search(line):
+            raise ConstitutionError(
+                f"{source} line {number}: comments, code fences and collapsible or "
+                "script blocks are not allowed (they can hide articles)"
+            )
     version = VERSION_LINE.search(text)
     if version is None:
         raise ConstitutionError(f"{source} has no 'Version: X.Y.Z' line")
@@ -57,11 +65,40 @@ def parse_constitution(text: str, source: str = CONSTITUTION_FILE) -> Constituti
 
 def load_constitution(project_root: Path) -> Constitution:
     path = project_root / CONSTITUTION_FILE
+    if path.is_symlink():
+        raise ConstitutionError(f"{CONSTITUTION_FILE} must be a regular file")
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError as error:
         raise ConstitutionError(f"missing {CONSTITUTION_FILE}") from error
     return parse_constitution(text)
+
+
+def _git(project_root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ("git", *arguments),
+        cwd=project_root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+
+def base_constitution(project_root: Path, ref: str) -> Constitution | None:
+    """The constitution of ``ref``; ``None`` only if the ref provably has none."""
+    listing = _git(project_root, "ls-tree", "-z", ref, "--", CONSTITUTION_FILE)
+    if listing.returncode != 0:
+        raise ConstitutionError(f"cannot read the tree of {ref}")
+    if not listing.stdout:
+        return None  # the base has no constitution yet: this change adds it
+    mode, kind, rest = listing.stdout.split(" ", 2)
+    if mode != "100644" or kind != "blob":
+        raise ConstitutionError(f"{ref}:{CONSTITUTION_FILE} is not a regular file")
+    blob = _git(project_root, "cat-file", "blob", rest.split("\t", 1)[0])
+    if blob.returncode != 0:
+        raise ConstitutionError(f"cannot read {ref}:{CONSTITUTION_FILE}")
+    return parse_constitution(blob.stdout, f"{ref}:{CONSTITUTION_FILE}")
 
 
 def require_article(project_root: Path, article: str | None) -> str:
@@ -84,20 +121,12 @@ def constitution_weakening(project_root: Path, refs: list[str]) -> list[str]:
         return [str(error)]
     findings: list[str] = []
     for ref in refs:
-        shown = subprocess.run(
-            ("git", "show", f"{ref}:{CONSTITUTION_FILE}"),
-            cwd=project_root,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-        )
-        if shown.returncode != 0:
-            continue  # the base has no constitution yet: this change adds it
         try:
-            base = parse_constitution(shown.stdout, f"{ref}:{CONSTITUTION_FILE}")
+            base = base_constitution(project_root, ref)
         except ConstitutionError as error:
             findings.append(str(error))
+            continue
+        if base is None:
             continue
         for article_id, body in base.articles.items():
             if article_id not in current.articles:

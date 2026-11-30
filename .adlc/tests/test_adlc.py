@@ -460,11 +460,16 @@ def test_escalation_resumes_only_on_a_human_ruling(tmp_path: Path) -> None:
     ]
 
     for attempt in (
-        ("run", "resume", run_id),
+        ("run", "resume", run_id, "--article", "A6"),
         ("run", "transition", run_id, "waiting-usage"),
     ):
         refused = asf(repo, *attempt, check=False)
         assert refused.returncode == 2
+    # A valid citation still needs the human at a terminal.
+    assert (
+        "interactive terminal"
+        in asf(repo, "run", "resume", run_id, "--article", "A6", check=False).stderr
+    )
     assert state_of(repo, run_id) == "escalated"
 
     no_article = asf(repo, "run", "resume", run_id, "--article", "A99", check=False)
@@ -515,6 +520,22 @@ def test_rulings_must_cite_an_existing_constitution_article(tmp_path: Path) -> N
     with pytest.raises(evidence.EvidenceError, match="cites no constitution article"):
         evidence.update_manifest(repo / ".adlc", run_id, strip_article)
 
+    # A human ruling recorded before rulings cited articles (a run without the
+    # "rulings" list) stays readable; a current run's ruling must cite one.
+    legacy = {
+        "kind": "ruling",
+        "decision": "resume",
+        "state": "escalated",
+        "visit": 1,
+        "actor": "human",
+        "provenance": "interactive-tty-challenge",
+    }
+    old_run = {**manifest(repo, run_id), "human_decisions": [legacy]}
+    del old_run["rulings"]
+    evidence.validate_manifest(old_run, run_id)
+    with pytest.raises(evidence.EvidenceError, match="cites no constitution article"):
+        evidence.validate_manifest({**old_run, "rulings": []}, run_id)
+
     asf(repo, "run", "transition", run_id, "escalated", "--reason", "bound hit")
     unruled = asf(repo, "run", "resume", run_id, check=False)
     assert unruled.returncode == 2
@@ -544,10 +565,42 @@ def test_constitution_articles_may_be_added_but_not_removed_or_changed(
         blocked = asf(repo, "gate", "run", run_id, check=False)
         assert blocked.returncode == 2
         assert f"article {finding} of refs/heads/master was" in blocked.stderr
+    # Hidden articles: a comment keeps the parser's view but hides the text.
+    constitution.write_text(original.replace("## A1.", "<!--\n## A1."), "utf-8")
+    hidden = asf(repo, "gate", "run", run_id, check=False)
+    assert hidden.returncode == 2
+    assert "comments, code fences" in hidden.stderr
+    # A symlink would let the checked text change outside Git's view.
+    outside = tmp_path / "outside.md"
+    outside.write_text(original, encoding="utf-8")
+    constitution.unlink()
+    constitution.symlink_to(outside)
+    linked = asf(repo, "gate", "run", run_id, check=False)
+    assert linked.returncode == 2
+    assert "must be a regular file" in linked.stderr
     constitution.unlink()
     missing = asf(repo, "gate", "run", run_id, check=False)
     assert missing.returncode == 2
     assert "missing CONSTITUTION.md" in missing.stderr
+
+
+def test_unreadable_base_constitution_is_not_treated_as_absent(
+    tmp_path: Path,
+) -> None:
+    from constitution import base_constitution, constitution_weakening
+
+    repo = make_repository(tmp_path)
+    assert base_constitution(repo, "refs/heads/master") is not None
+    assert constitution_weakening(repo, ["refs/heads/no-such-ref"]) == [
+        "cannot read the tree of refs/heads/no-such-ref"
+    ]
+    blob = command("git", "rev-parse", "master:CONSTITUTION.md", cwd=repo).stdout
+    loose = repo / ".git" / "objects" / blob[:2] / blob.strip()[2:]
+    loose.chmod(0o644)
+    loose.unlink()  # the tree still lists the file, but its blob is gone
+    assert constitution_weakening(repo, ["refs/heads/master"]) == [
+        "cannot read refs/heads/master:CONSTITUTION.md"
+    ]
 
 
 def test_any_open_state_can_be_abandoned_and_then_accepts_nothing(

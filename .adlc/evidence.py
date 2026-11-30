@@ -633,7 +633,9 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
         decision = require_mapping(decision_value, f"human_decisions[{index}]")
         if decision.get("actor") != "human" or not decision.get("provenance"):
             raise EvidenceError(f"human_decisions[{index}] lacks verified provenance")
-        if decision.get("kind") == "ruling":
+        # Runs created since rulings cite articles carry a "rulings" list; a
+        # human ruling recorded before that has no article and stays readable.
+        if decision.get("kind") == "ruling" and "rulings" in manifest:
             validate_ruling_article(decision, f"human_decisions[{index}]")
     for index, ruling_value in enumerate(
         require_list(manifest.get("rulings", []), "rulings")

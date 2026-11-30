@@ -108,3 +108,38 @@ Procedural for agent context.
 Rule: CI must pass before merge, and humans control merge. Both are procedural human gates
 until the governance change of specification §10 is approved and landed.
 Check: procedural. `asf land` requires the human's terminal confirmation before it merges.
+
+## A15. Changes flow through reviewed pull requests
+
+Rule: Work follows the approved-specification, feature-branch, implementation,
+independent-testing, push, pull-request, CI, human-review and human-merge
+workflow. No step is skipped.
+Check: technical for the feature branch and executed gates. Procedural for the
+pull request, human review and merge.
+
+## A16. Builds are reproducible
+
+Rule: CI and builds use locked dependencies and explicit environments rather than
+floating resolution, where practical. External skills are pinned to an exact
+commit.
+Check: technical for the lock checks in CI (`uv lock --check`, `--frozen`).
+
+## A17. Product requirements stay separate from governance
+
+Rule: Product requirements live in the product's specification. Reusable factory
+governance (this constitution, AGENTS.md, gates and skills) is never edited to
+suit one product.
+Check: procedural; governance files are high-risk paths.
+
+## A18. Every critical gate states its enforcement
+
+Rule: Each critical development gate says whether it is procedural (human
+controlled) or technically enforced. Technical enforcement may replace a
+procedural gate only when the platform allows it and a human approves.
+Check: technical for run manifests (`governance.controls` must state enforcement).
+
+## A19. Reusable failures become checks
+
+Rule: A failure that can recur is recorded as a lesson. Recurring lessons may
+become tests, evals, playbooks or rules, but only by making checks stricter.
+Check: procedural (`retrospect-it`).
