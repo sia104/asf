@@ -22,6 +22,7 @@ import evidence  # noqa: E402
 from lifecycle import advance_lifecycle, new_lifecycle  # noqa: E402
 
 FAST_GATE = "git status --short"
+PINNED_CHECKOUT = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4"
 FAST_WORKFLOW = f"""name: ADLC
 on: [push]
 jobs:
@@ -1343,8 +1344,8 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
         text = workflow.read_text(encoding="utf-8")
         workflow.write_text(
             text.replace(
-                "uses: actions/checkout@v4\n",
-                "uses: actions/checkout@v4\n        with:\n"
+                f"uses: {PINNED_CHECKOUT}\n",
+                f"uses: {PINNED_CHECKOUT}\n        with:\n"
                 "          ref: ${{ github.event.pull_request.base.sha }}\n",
             ),
             encoding="utf-8",
