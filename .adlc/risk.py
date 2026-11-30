@@ -30,6 +30,7 @@ FLOOR_PATTERNS: dict[str, tuple[str, ...]] = {
     "asf-config": (".asf/**",),
     "factory-code": (".adlc/**",),
     "ci": (".github/workflows/**",),
+    "constitution": ("CONSTITUTION.md",),
 }
 
 

@@ -25,6 +25,10 @@
     {
       "source": "AGENTS.md",
       "destination": "AGENTS.md"
+    },
+    {
+      "source": "CONSTITUTION.md",
+      "destination": "CONSTITUTION.md"
     }
   ],
   "gitignore_entries": [

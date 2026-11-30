@@ -131,6 +131,7 @@ def make_repository(tmp_path: Path, *, fast_gates: bool = True) -> Path:
     shutil.copytree(PROJECT_ROOT / ".codex", repo / ".codex")
     shutil.copytree(PROJECT_ROOT / ".github", repo / ".github")
     shutil.copy2(PROJECT_ROOT / "AGENTS.md", repo / "AGENTS.md")
+    shutil.copy2(PROJECT_ROOT / "CONSTITUTION.md", repo / "CONSTITUTION.md")
     shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
     shutil.copy2(PROJECT_ROOT / "pyproject.toml", repo / "pyproject.toml")
     (repo / "specs").mkdir()
@@ -466,12 +467,16 @@ def test_escalation_resumes_only_on_a_human_ruling(tmp_path: Path) -> None:
         assert refused.returncode == 2
     assert state_of(repo, run_id) == "escalated"
 
-    status, output = asf_with_terminal(repo, "run", "resume", run_id)
+    no_article = asf(repo, "run", "resume", run_id, "--article", "A99", check=False)
+    assert no_article.returncode == 2
+    assert "has no article A99" in no_article.stderr
+    status, output = asf_with_terminal(repo, "run", "resume", run_id, "--article", "A6")
     assert status == 0, output
     assert "Escalation reason: bound hit" in output
     value = manifest(repo, run_id)
     assert value["lifecycle"]["current_state"] == "waiting-usage"
     assert value["human_decisions"][-1]["kind"] == "ruling"
+    assert value["human_decisions"][-1]["article"] == "A6"
     asf(repo, "run", "resume", run_id)
     assert state_of(repo, run_id) == "awaiting-go"
 
@@ -480,10 +485,69 @@ def test_escalation_resumes_only_on_a_human_ruling(tmp_path: Path) -> None:
     asf(repo, "run", "transition", run_id, "waiting-usage", "--reason", "limit again")
     asf(repo, "run", "resume", run_id)
     assert state_of(repo, run_id) == "escalated"
-    status, output = asf_with_terminal(repo, "run", "resume", run_id)
+    status, output = asf_with_terminal(repo, "run", "resume", run_id, "--article", "A5")
     assert status == 0, output
     assert "Escalation reason: protected path" in output
     assert state_of(repo, run_id) == "awaiting-go"
+
+
+def test_rulings_must_cite_an_existing_constitution_article(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    ruling = ("ruling", "record", run_id, "--summary", "took the stricter reading")
+    missing = asf(repo, *ruling, check=False)
+    assert missing.returncode == 2
+    assert "--article" in missing.stderr
+    for article, message in (("4", "by ID"), ("A99", "has no article A99")):
+        refused = asf(repo, *ruling, "--article", article, check=False)
+        assert refused.returncode == 2
+        assert message in refused.stderr
+    assert manifest(repo, run_id)["rulings"] == []
+
+    asf(repo, *ruling, "--article", "A8")
+    recorded = manifest(repo, run_id)["rulings"]
+    assert [(item["article"], item["actor"]) for item in recorded] == [("A8", "agent")]
+
+    # A ruling record without an article is rejected when the ledger is read.
+    def strip_article(value: dict[str, Any]) -> None:
+        del value["rulings"][0]["article"]
+
+    with pytest.raises(evidence.EvidenceError, match="cites no constitution article"):
+        evidence.update_manifest(repo / ".adlc", run_id, strip_article)
+
+    asf(repo, "run", "transition", run_id, "escalated", "--reason", "bound hit")
+    unruled = asf(repo, "run", "resume", run_id, check=False)
+    assert unruled.returncode == 2
+    assert "must cite a constitution article" in unruled.stderr
+    assert state_of(repo, run_id) == "escalated"
+
+
+def test_constitution_articles_may_be_added_but_not_removed_or_changed(
+    tmp_path: Path,
+) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    command("git", "switch", "-c", "feature/constitution", cwd=repo)
+    constitution = repo / "CONSTITUTION.md"
+    original = constitution.read_text(encoding="utf-8")
+
+    constitution.write_text(
+        original + "\n## A99. Project rule\n\nRule: stricter.\n", encoding="utf-8"
+    )
+    assert asf(repo, "gate", "run", run_id).returncode == 0
+
+    for weakened, finding in (
+        (original.replace("Rule: A gate passes only", "Rule: A gate may pass"), "A1"),
+        (original.split("## A14.")[0], "A14"),
+    ):
+        constitution.write_text(weakened, encoding="utf-8")
+        blocked = asf(repo, "gate", "run", run_id, check=False)
+        assert blocked.returncode == 2
+        assert f"article {finding} of refs/heads/master was" in blocked.stderr
+    constitution.unlink()
+    missing = asf(repo, "gate", "run", run_id, check=False)
+    assert missing.returncode == 2
+    assert "missing CONSTITUTION.md" in missing.stderr
 
 
 def test_any_open_state_can_be_abandoned_and_then_accepts_nothing(
@@ -1557,6 +1621,11 @@ def test_run_new_refuses_first_public_publication(tmp_path: Path) -> None:
         ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
     )
     shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
+    # The default is private (§9); this project opts in to public visibility.
+    (repo / ".adlc" / "config.json").write_text(
+        json.dumps({"base_branch": "master", "repository_visibility": "public"}),
+        encoding="utf-8",
+    )
     request = tmp_path / "request.txt"
     request.write_text("Build it.\n", encoding="utf-8")
     result = command(

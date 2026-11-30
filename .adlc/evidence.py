@@ -37,6 +37,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from adlc_config import ConfigError, load_config
+from constitution import ARTICLE_ID, ConstitutionError, require_article
 from gitops import GitOpsError, bootstrap_project
 from human import HumanConfirmationError, confirm_human
 from lifecycle import (
@@ -632,6 +633,13 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
         decision = require_mapping(decision_value, f"human_decisions[{index}]")
         if decision.get("actor") != "human" or not decision.get("provenance"):
             raise EvidenceError(f"human_decisions[{index}] lacks verified provenance")
+        if decision.get("kind") == "ruling":
+            validate_ruling_article(decision, f"human_decisions[{index}]")
+    for index, ruling_value in enumerate(
+        require_list(manifest.get("rulings", []), "rulings")
+    ):
+        ruling = require_mapping(ruling_value, f"rulings[{index}]")
+        validate_ruling_article(ruling, f"rulings[{index}]")
     require_list(manifest["failures_and_interventions"], "failures_and_interventions")
 
     for index, artifact_value in enumerate(
@@ -667,6 +675,19 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
             commit = artifact.get("commit")
             if not isinstance(commit, str) or not commit:
                 raise EvidenceError(f"artifacts[{index}].commit is invalid")
+
+
+def validate_ruling_article(ruling: dict[str, Any], label: str) -> None:
+    article = ruling.get("article")
+    if not isinstance(article, str) or not ARTICLE_ID.fullmatch(article):
+        raise EvidenceError(f"{label} cites no constitution article")
+
+
+def cited_article(project_root: Path, article: str | None) -> str:
+    try:
+        return require_article(project_root, article)
+    except ConstitutionError as error:
+        raise EvidenceError(str(error)) from error
 
 
 def load_manifest(root: Path, run_id: str) -> dict[str, Any]:
@@ -960,6 +981,7 @@ def create_run(args: argparse.Namespace) -> None:
         "verification": {"quality_gates": [], "unverified_acceptance_criteria": []},
         "risk_assessments": [],
         "human_decisions": [],
+        "rulings": [],
         "failures_and_interventions": [],
         "artifacts": artifacts,
     }
@@ -1642,7 +1664,11 @@ def transition_run(
 
 
 def resume_run(
-    root: Path, project_root: Path, run_id: str, reason: str | None
+    root: Path,
+    project_root: Path,
+    run_id: str,
+    reason: str | None,
+    article: str | None = None,
 ) -> dict[str, Any]:
     manifest = load_run(root, run_id)
     state = manifest_lifecycle(manifest)
@@ -1652,6 +1678,7 @@ def resume_run(
     decision: dict[str, Any] | None = None
     if state.current_state == ESCALATED:
         reject_sensitive_text(reason, "reason")
+        article = cited_article(project_root, article)
         # The transition that started this escalation visit, even if the run
         # has since been suspended for usage and resumed back to escalated.
         escalation = manifest["transitions"][state.visit - 1].get("reason")
@@ -1669,6 +1696,7 @@ def resume_run(
             "visit": state.visit,
             "resume_to": target,
             "reason": reason,
+            "article": article,
             "recorded_at": utc_now(),
             **provenance,
         }
@@ -1682,6 +1710,38 @@ def resume_run(
         expected=(state.current_state, state.visit),
         resume=True,
     )
+
+
+def ruling_record(
+    root: Path,
+    project_root: Path,
+    run_id: str,
+    article: str | None,
+    summary: str,
+    evidence: Sequence[str] = (),
+) -> None:
+    """Log an agent ruling (P4). It must cite an existing constitution article."""
+    article = cited_article(project_root, article)
+    if not summary.strip():
+        raise EvidenceError("a ruling requires a summary")
+    reject_sensitive_text(summary, "ruling summary")
+    references = list(evidence)
+
+    def record(manifest: dict[str, Any]) -> None:
+        state = require_open_run(manifest)
+        ensure_evidence_refs(manifest, references)
+        manifest.setdefault("rulings", []).append(
+            {
+                "actor": "agent",
+                "article": article,
+                "summary": summary,
+                "state": state.current_state,
+                "evidence": references,
+                "recorded_at": utc_now(),
+            }
+        )
+
+    update_manifest(root, run_id, record, event_type="ruling.recorded")
 
 
 def spec_record(root: Path, project_root: Path, run_id: str, path_value: str) -> str:

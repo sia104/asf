@@ -41,6 +41,7 @@ def test_factory_workflow_keeps_every_default() -> None:
         ("specs/asf-v1.md", HIGH),
         ("pyproject.toml", HIGH),
         ("uv.lock", HIGH),
+        ("CONSTITUTION.md", HIGH),
         ("docs/notes.md", LOW),
     ],
 )

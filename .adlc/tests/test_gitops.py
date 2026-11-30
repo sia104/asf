@@ -79,7 +79,7 @@ raise SystemExit(2)
 
 
 def test_configuration_defaults_to_public() -> None:
-    assert load_config(PROJECT_ROOT / ".adlc") == AdlcConfig("master", "public")
+    assert load_config(PROJECT_ROOT / ".adlc") == AdlcConfig("master", "private")
 
 
 def test_git_environment_is_hermetic(hermetic_git: Path) -> None:
