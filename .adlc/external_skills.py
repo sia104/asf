@@ -81,13 +81,13 @@ def _licence_matches(licence: object, files: dict[str, Any]) -> bool:
     )
 
 
-def _entry_issues(project_root: Path, entry: object, index: int) -> list[str]:
-    label = f"{LOCK_FILE} skills[{index}]"
+def _static_issues(entry: object, label: str) -> tuple[str | None, list[str]]:
+    """Checks that need only the lock entry: pin, licence, file map, SKILL.md."""
     if not isinstance(entry, dict) or set(entry) != ENTRY_KEYS:
-        return [f"{label} must have exactly: {', '.join(sorted(ENTRY_KEYS))}"]
+        return None, [f"{label} must have exactly: {', '.join(sorted(ENTRY_KEYS))}"]
     name = entry["name"]
     if not isinstance(name, str) or not SKILL_NAME.fullmatch(name):
-        return [f"{label}.name is invalid"]
+        return None, [f"{label}.name is invalid"]
     problems: list[str] = []
     commit = entry["commit"]
     if not isinstance(commit, str) or not PINNED_COMMIT.fullmatch(commit):
@@ -110,16 +110,26 @@ def _entry_issues(project_root: Path, entry: object, index: int) -> list[str]:
             for value in files.values()
         )
     ):
-        return [*problems, f"{name}: files must map vendored paths to SHA-256"]
+        return None, [*problems, f"{name}: files must map vendored paths to SHA-256"]
     executable = entry["executable"]
     if (
         not isinstance(executable, list)
         or not all(isinstance(item, str) for item in executable)
         or not set(executable) <= set(files)
     ):
-        return [*problems, f"{name}: executable must list vendored files"]
+        return None, [*problems, f"{name}: executable must list vendored files"]
     if not _licence_matches(licence, files):
         problems.append(f"{name}: the licence files must be vendored and locked")
+    if "SKILL.md" not in files:
+        problems.append(f"{name}: SKILL.md must be vendored and locked")
+    return name, problems
+
+
+def _entry_issues(project_root: Path, entry: object, index: int) -> list[str]:
+    name, problems = _static_issues(entry, f"{LOCK_FILE} skills[{index}]")
+    if name is None or not isinstance(entry, dict):
+        return problems
+    files, executable = entry["files"], entry["executable"]
     directory = project_root / VENDOR_ROOT / name
     if directory.is_symlink():
         return [*problems, f"{name}: {VENDOR_ROOT}/{name} must not be a symlink"]
@@ -224,11 +234,53 @@ def lock_issues(project_root: Path, refs: Sequence[str] = ()) -> list[str]:
         for ref in refs:
             removed = sorted((_base_pins(project_root, ref) or set()) - pinned)
             problems.extend(f"pin {item} of {ref} was removed" for item in removed)
+        problems.extend(_committed_lock_issues(project_root))
     except (ExternalSkillError, OSError) as error:
         return [str(error)]
     if problems:
         return problems
+    try:
+        return _tree_issues(project_root, lock)
+    except OSError as error:
+        return [f"{VENDOR_ROOT} cannot be read: {error}"]
+
+
+def _committed_lock_issues(project_root: Path) -> list[str]:
+    """Pin and licence checks on the staged and committed lock as well.
+
+    The working tree may hide what the next commit (index) or the current
+    commit (HEAD) records, so their locks must also be pinned and licensed.
+    """
+    problems: list[str] = []
+    for label, spec in (
+        ("staged", f":{LOCK_FILE}"),
+        ("committed", f"HEAD:{LOCK_FILE}"),
+    ):
+        shown = subprocess.run(
+            ("git", "show", spec),
+            cwd=project_root,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        if shown.returncode != 0:
+            continue  # not in the index or HEAD (or no repository)
+        try:
+            skills = json.loads(shown.stdout.decode("utf-8"))["skills"]
+            if not isinstance(skills, list):
+                raise TypeError("skills is not a list")
+        except (UnicodeDecodeError, ValueError, KeyError, TypeError) as error:
+            problems.append(f"the {label} {LOCK_FILE} cannot be read: {error}")
+            continue
+        for index, entry in enumerate(skills):
+            _, found = _static_issues(entry, f"{label} {LOCK_FILE} skills[{index}]")
+            problems.extend(f"{label} lock: {item}" for item in found)
+    return problems
+
+
+def _tree_issues(project_root: Path, lock: dict[str, Any] | None) -> list[str]:
     vendor_root = project_root / VENDOR_ROOT
+    problems: list[str] = []
     if lock is None:
         if vendor_root.is_dir() and any(vendor_root.iterdir()):
             return [f"{VENDOR_ROOT}/ exists without {LOCK_FILE}"]

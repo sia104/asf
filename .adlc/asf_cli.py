@@ -20,6 +20,7 @@ from adlc_config import ConfigError, load_config
 from evidence import EvidenceError
 from external_skills import lock_issues
 from lifecycle import STATES
+from preflight import TrustedBaseError, trusted_base_refs
 from risk import RiskError, compute_tier
 
 EXIT_ERROR = 2
@@ -144,7 +145,13 @@ def tier(args: argparse.Namespace) -> int:
 
 
 def skills_verify(args: argparse.Namespace) -> int:
-    problems = lock_issues(Path.cwd())
+    # The same check as preflight, including pins removed against the base.
+    try:
+        base_branch = load_config(_root(args)).base_branch
+        refs = trusted_base_refs(Path.cwd(), base_branch)
+    except (ConfigError, TrustedBaseError) as error:
+        raise EvidenceError(f"the base cannot be compared: {error}") from error
+    problems = lock_issues(Path.cwd(), refs)
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if not problems:

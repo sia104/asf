@@ -130,6 +130,25 @@ def test_malformed_or_missing_locks_are_reported_not_raised(tmp_path: Path) -> N
     assert lock_issues(tmp_path) == ["demo: files must map vendored paths to SHA-256"]
 
 
+def test_a_pin_must_keep_its_skill_manifest(tmp_path: Path) -> None:
+    directory = write_vendored(tmp_path)
+    (directory / "SKILL.md").unlink()
+    lock = json.loads((tmp_path / LOCK_FILE).read_text())
+    del lock["skills"][0]["files"]["SKILL.md"]
+    (tmp_path / LOCK_FILE).write_text(json.dumps(lock), encoding="utf-8")
+    assert lock_issues(tmp_path) == ["demo: SKILL.md must be vendored and locked"]
+
+
+def test_an_unreadable_vendor_root_is_reported(tmp_path: Path) -> None:
+    write_vendored(tmp_path)
+    root = tmp_path / "skills" / "external"
+    root.chmod(0o300)  # traversable but not listable
+    try:
+        assert lock_issues(tmp_path)[0].startswith("skills/external cannot be read")
+    finally:
+        root.chmod(0o755)
+
+
 def test_symlinked_vendored_content_is_rejected(tmp_path: Path) -> None:
     project = tmp_path / "project"
     directory = write_vendored(project)
@@ -171,3 +190,16 @@ def test_unpinned_external_skill_is_a_hard_preflight_error(tmp_path: Path) -> No
     removed = asf(repo, "gate", "run", run_id, check=False)
     assert removed.returncode == 2
     assert "pin demo of refs/remotes/origin/master was removed" in removed.stderr
+    standalone = asf(repo, "skills", "verify", check=False)
+    assert standalone.returncode == 1
+    assert "pin demo of refs/remotes/origin/master was removed" in standalone.stderr
+    command("git", "reset", "-q", "--hard", "HEAD", cwd=repo)
+
+    # A floating pin staged for the next commit is caught even when the
+    # working-tree lock is valid.
+    edit_lock(repo, commit="main")
+    command("git", "add", LOCK_FILE, cwd=repo)
+    edit_lock(repo, commit=COMMIT)
+    staged = asf(repo, "skills", "verify", check=False)
+    assert staged.returncode == 1
+    assert "staged lock: demo: floating reference 'main'" in staged.stderr
