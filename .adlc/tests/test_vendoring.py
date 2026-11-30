@@ -24,6 +24,13 @@ from external_skills import (  # noqa: E402
 )
 
 
+def new_project(tmp_path: Path) -> Path:
+    project = tmp_path / "project"
+    project.mkdir()
+    command("git", "init", "-q", "-b", "master", cwd=project)
+    return project
+
+
 def make_upstream(tmp_path: Path) -> tuple[str, str]:
     """A local upstream repository; returns its URL and the pinned commit."""
     upstream = tmp_path / "upstream"
@@ -55,8 +62,7 @@ def vendor(project: Path, url: str, commit: str) -> dict[str, object]:
 
 def test_vendoring_pins_the_commit_licence_and_every_file(tmp_path: Path) -> None:
     url, commit = make_upstream(tmp_path)
-    project = tmp_path / "project"
-    project.mkdir()
+    project = new_project(tmp_path)
     entry = vendor(project, url, commit)
 
     assert entry["commit"] == commit
@@ -81,8 +87,7 @@ def test_vendoring_pins_the_commit_licence_and_every_file(tmp_path: Path) -> Non
 @pytest.mark.parametrize("reference", ["main", "HEAD", "v1.0", "89dd7ea"])
 def test_floating_references_are_refused(tmp_path: Path, reference: str) -> None:
     url, commit = make_upstream(tmp_path)
-    project = tmp_path / "project"
-    project.mkdir()
+    project = new_project(tmp_path)
     with pytest.raises(ExternalSkillError, match="floating reference"):
         vendor(project, url, reference)
 
@@ -96,8 +101,7 @@ def test_floating_references_are_refused(tmp_path: Path, reference: str) -> None
 
 def test_lock_edits_that_drift_from_upstream_are_caught(tmp_path: Path) -> None:
     url, commit = make_upstream(tmp_path)
-    project = tmp_path / "project"
-    project.mkdir()
+    project = new_project(tmp_path)
     vendor(project, url, commit)
     assert upstream_issues(project) == []
     skill = project / "skills" / "external" / "demo" / "SKILL.md"
@@ -122,8 +126,7 @@ def test_upstream_symlinks_and_licence_collisions_are_refused(tmp_path: Path) ->
     command("git", "add", ".", cwd=upstream)
     command("git", "commit", "-m", "links", cwd=upstream)
     linked = command("git", "rev-parse", "HEAD", cwd=upstream).stdout.strip()
-    project = tmp_path / "project"
-    project.mkdir()
+    project = new_project(tmp_path)
     for source, licences, message in (
         ("linked", ["LICENSE"], "source path is not a directory"),
         ("skills/demo", ["LICENSE-LINK"], "not a regular file"),
@@ -143,8 +146,7 @@ def test_a_failed_update_restores_the_previous_tree_and_lock(
     (upstream / "skills" / "demo" / "SKILL.md").write_text("second\n", "utf-8")
     command("git", "commit", "-qam", "second", cwd=upstream)
     second = command("git", "rev-parse", "HEAD", cwd=upstream).stdout.strip()
-    project = tmp_path / "project"
-    project.mkdir()
+    project = new_project(tmp_path)
 
     def fail(self: Path, target: object) -> Path:
         raise OSError("disk full")
@@ -185,8 +187,7 @@ def test_root_skills_and_directory_collisions(tmp_path: Path) -> None:
     command("git", "add", ".", cwd=root)
     command("git", "commit", "-qm", "root", cwd=root)
     commit = command("git", "rev-parse", "HEAD", cwd=root).stdout.strip()
-    project = tmp_path / "project"
-    project.mkdir()
+    project = new_project(tmp_path)
     with pytest.raises(ExternalSkillError, match="licence file name collides"):
         vendor_skill(project, "r", root.as_uri(), commit, ".", "MIT", ["NOTICE"])
     entry = vendor_skill(project, "r", root.as_uri(), commit, ".", "MIT", ["LICENSE"])
@@ -202,8 +203,7 @@ def test_an_interrupt_right_after_the_swap_restores_the_previous_tree(
     (upstream / "skills" / "demo" / "SKILL.md").write_text("second\n", "utf-8")
     command("git", "commit", "-qam", "second", cwd=upstream)
     second = command("git", "rev-parse", "HEAD", cwd=upstream).stdout.strip()
-    project = tmp_path / "project"
-    project.mkdir()
+    project = new_project(tmp_path)
     vendor(project, url, commit)
     before = (project / LOCK_FILE).read_bytes()
     original_rename = Path.rename
@@ -229,11 +229,9 @@ def test_a_fresh_checkout_with_autocrlf_still_verifies(tmp_path: Path) -> None:
     command("git", "add", ".", cwd=upstream)
     command("git", "commit", "-qm", "mixed endings", cwd=upstream)
     mixed = command("git", "rev-parse", "HEAD", cwd=upstream).stdout.strip()
-    project = tmp_path / "project"
-    project.mkdir()
+    project = new_project(tmp_path)
     vendor(project, url, mixed)
     shutil.copy2(PROJECT_ROOT / ".gitattributes", project / ".gitattributes")
-    command("git", "init", "-q", "-b", "master", cwd=project)
     command("git", "config", "user.email", "p@example.invalid", cwd=project)
     command("git", "config", "user.name", "Project", cwd=project)
     command("git", "add", ".", cwd=project)
@@ -250,3 +248,69 @@ def test_a_fresh_checkout_with_autocrlf_still_verifies(tmp_path: Path) -> None:
         cwd=tmp_path,
     )
     assert lock_issues(clone) == []
+
+
+def test_hostile_inputs_and_unmanaged_destinations_are_refused(
+    tmp_path: Path,
+) -> None:
+    url, commit = make_upstream(tmp_path)
+    project = new_project(tmp_path)
+    for repository, message in (
+        ("--upload-pack=touch /tmp/x", "invalid repository"),
+        ("https://user:token@example.invalid/x.git", "must not contain credentials"),
+    ):
+        with pytest.raises(ExternalSkillError, match=message):
+            vendor(project, repository, commit)
+    # Local, unlocked work is never replaced, nor is a locked tree with edits.
+    own = project / "skills" / "external" / "demo"
+    own.mkdir(parents=True)
+    (own / "mine.md").write_text("local work\n", encoding="utf-8")
+    with pytest.raises(ExternalSkillError, match="not a locked skill"):
+        vendor(project, url, commit)
+    assert (own / "mine.md").read_text() == "local work\n"
+    shutil.rmtree(own)
+    vendor(project, url, commit)
+    (own / "SKILL.md").write_text("edited\n", encoding="utf-8")
+    with pytest.raises(ExternalSkillError, match="refusing to replace local changes"):
+        vendor(project, url, commit)
+    assert (own / "SKILL.md").read_text() == "edited\n"
+    # A symlinked skills directory is refused before anything is written.
+    (tmp_path / "other").mkdir()
+    elsewhere = new_project(tmp_path / "other")
+    shutil.rmtree(project / "skills")
+    (project / "skills").symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ExternalSkillError, match="skills must not be a symlink"):
+        vendor(project, url, commit)
+    assert not (elsewhere / "external").exists()
+
+
+def test_upstream_attributes_and_case_aliases_are_refused(tmp_path: Path) -> None:
+    url, _ = make_upstream(tmp_path)
+    upstream = tmp_path / "upstream"
+    skill = upstream / "skills" / "demo"
+    (skill / ".gitattributes").write_text("* text eol=lf\n", encoding="utf-8")
+    command("git", "add", ".", cwd=upstream)
+    command("git", "commit", "-qm", "attributes", cwd=upstream)
+    attributed = command("git", "rev-parse", "HEAD", cwd=upstream).stdout.strip()
+    command("git", "rm", "-q", "skills/demo/.gitattributes", cwd=upstream)
+    (skill / "Guide").mkdir()
+    (skill / "Guide" / "a.md").write_text("a\n", encoding="utf-8")
+    command("git", "add", ".", cwd=upstream)
+    command("git", "commit", "-qm", "Guide", cwd=upstream)
+    # A second directory differing only in case, created in the index directly.
+    blob = command("git", "hash-object", "-w", "--stdin", cwd=upstream).stdout.strip()
+    command(
+        "git",
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        f"100644,{blob},skills/demo/guide/b.md",
+        cwd=upstream,
+    )
+    command("git", "commit", "-qm", "guide", cwd=upstream)
+    aliased = command("git", "rev-parse", "HEAD", cwd=upstream).stdout.strip()
+    project = new_project(tmp_path)
+    with pytest.raises(ExternalSkillError, match="unsafe path"):
+        vendor(project, url, attributed)
+    with pytest.raises(ExternalSkillError, match="collide on a case-insensitive disk"):
+        vendor(project, url, aliased)

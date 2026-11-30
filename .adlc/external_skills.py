@@ -23,6 +23,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
 LOCK_FILE = "skills/external.lock.json"
 VENDOR_ROOT = "skills/external"
@@ -333,7 +334,9 @@ def _tree_entries(
         name = raw.decode("utf-8", "surrogateescape")
         parts = name.split("/")
         if any(
-            part in ("", ".", "..") or part.casefold() == ".git" or "\\" in part
+            part in ("", ".", "..")
+            or part.casefold() in (".git", ".gitattributes", ".gitmodules")
+            or "\\" in part
             for part in parts
         ):
             raise ExternalSkillError(f"unsafe path in the upstream tree: {name!r}")
@@ -351,6 +354,17 @@ def _blob(
     return _git(repository, "cat-file", "blob", obj), mode == EXECUTABLE_FILE
 
 
+def _check_repository(repository: str) -> None:
+    """A repository operand that is neither a Git option nor carries credentials."""
+    if not repository or repository.startswith("-"):
+        raise ExternalSkillError(f"invalid repository: {repository!r}")
+    parsed = urlsplit(repository)
+    if parsed.username or parsed.password or "@" in parsed.netloc:
+        raise ExternalSkillError(
+            "repository URLs must not contain credentials; use a Git credential helper"
+        )
+
+
 def upstream_files(
     repository: str, commit: str, source_path: str, licence_sources: list[str]
 ) -> tuple[Blobs, list[str]]:
@@ -364,6 +378,7 @@ def upstream_files(
         raise ExternalSkillError(
             f"floating reference {commit!r}; pin an exact 40-character commit SHA"
         )
+    _check_repository(repository)
     source_path = _relative(source_path, "source path").rstrip("/")
     sources = [_relative(item, "licence path") for item in licence_sources]
     if not sources:
@@ -379,6 +394,7 @@ def upstream_files(
             "-q",
             "--depth",
             "1",
+            "--",
             repository,
             commit,
         )
@@ -413,6 +429,19 @@ def upstream_files(
             mode, kind, obj, _ = entries[0]
             content, _ = _blob(bare, mode, kind, obj, item)
             files[name] = (content, False)
+    # Every path prefix, so `Guide/a` and `guide/b` (one directory on a
+    # case-insensitive disk) and file-versus-directory clashes are caught.
+    seen: dict[str, str] = {}
+    for path in files:
+        parts = path.split("/")
+        for depth in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:depth])
+            kind = "file" if depth == len(parts) else "directory"
+            key = prefix.casefold()
+            if seen.setdefault(key, f"{prefix}:{kind}") != f"{prefix}:{kind}":
+                raise ExternalSkillError(
+                    f"vendored paths collide on a case-insensitive disk: {prefix}"
+                )
     folded = [name.casefold() for name in files]
     if len(set(folded)) != len(folded):
         raise ExternalSkillError(
@@ -424,8 +453,13 @@ def upstream_files(
 @contextmanager
 def _project_lock(project_root: Path) -> Iterator[None]:
     """Serialize vendoring in one project across processes."""
-    key = hashlib.sha256(str(project_root.resolve()).encode("utf-8")).hexdigest()
-    path = Path(tempfile.gettempdir()) / f"asf-external-skills-{key}.lock"
+    # Inside the repository's own Git directory, so every process agrees on it
+    # whatever its TMPDIR.
+    try:
+        location = _git(project_root, "rev-parse", "--git-path", "asf-vendor.lock")
+    except ExternalSkillError as error:
+        raise ExternalSkillError("vendoring needs a Git repository") from error
+    path = project_root / location.decode("utf-8").strip()
     with path.open("a+b") as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         try:
@@ -464,6 +498,9 @@ def vendor_skill(
         raise ExternalSkillError(f"invalid skill name: {name!r}")
     if not SPDX.fullmatch(spdx):
         raise ExternalSkillError("the licence must be an SPDX identifier")
+    for relative in ("skills", VENDOR_ROOT, f"{VENDOR_ROOT}/{name}", LOCK_FILE):
+        if (project_root / relative).is_symlink():
+            raise ExternalSkillError(f"{relative} must not be a symlink")
     files, licence_names = upstream_files(
         repository, commit, source_path, license_paths
     )
@@ -490,6 +527,18 @@ def vendor_skill(
     destination = vendor_root / name
     with _project_lock(project_root):
         lock = load_lock(project_root) or {"schema_version": LOCK_SCHEMA, "skills": []}
+        locked = [item for item in lock["skills"] if item.get("name") == name]
+        if destination.exists() and not locked:
+            raise ExternalSkillError(
+                f"{destination} exists and is not a locked skill; refusing to replace it"
+            )
+        if locked and destination.exists():
+            drift = _entry_issues(project_root, locked[0], 0)
+            if drift:
+                raise ExternalSkillError(
+                    f"{destination} differs from its lock ({'; '.join(drift)}); "
+                    "refusing to replace local changes"
+                )
         skills = [item for item in lock["skills"] if item.get("name") != name]
         lock["skills"] = sorted([*skills, entry], key=lambda item: str(item["name"]))
         staging = Path(
