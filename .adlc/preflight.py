@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from adlc_config import ConfigError, load_config
 from constitution import CONSTITUTION_FILE, constitution_weakening
+from external_skills import lock_issues
 from gitops import GitOpsError, git_identity, is_project_repository
 
 EXPECTED_ADLC_VERSION = "ASF-V1-dev"
@@ -308,6 +309,7 @@ QUALITY_GATE_ISSUE_CODES = frozenset(
         "quality-gate-weakened",
         "quality-gate-configuration-changed",
         "constitution-weakened",
+        "external-skill-unpinned",
     }
 )
 
@@ -618,6 +620,8 @@ def quality_gate_issues(
                 human_approval=True,
             )
         )
+    for finding in lock_issues(project_root):
+        problems.append(issue("external-skill-unpinned", f"external skill: {finding}"))
     return problems
 
 

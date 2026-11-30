@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / ".adlc"))
 
+from external_skills import LOCK_FILE, lock_issues  # noqa: E402
 from risk import (  # noqa: E402
     DEFAULT_WORKFLOW,
     HIGH,
@@ -47,3 +49,12 @@ def test_factory_workflow_keeps_every_default() -> None:
 )
 def test_factory_repository_paths(path: str, tier: str) -> None:
     assert assess([path], [], PRIVATE, FACTORY).tier == tier
+
+
+def test_the_factory_pins_and_licenses_its_external_skills() -> None:
+    assert lock_issues(PROJECT_ROOT) == []
+    lock = json.loads((PROJECT_ROOT / LOCK_FILE).read_text(encoding="utf-8"))
+    impeccable = {item["name"]: item for item in lock["skills"]}["impeccable"]
+    assert impeccable["repository"] == "https://github.com/pbakaus/impeccable.git"
+    assert impeccable["license"]["spdx"] == "Apache-2.0"
+    assert impeccable["license"]["files"] == ["UPSTREAM-LICENSE", "UPSTREAM-NOTICE.md"]

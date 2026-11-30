@@ -18,6 +18,7 @@ from pathlib import Path
 import evidence
 from adlc_config import ConfigError, load_config
 from evidence import EvidenceError
+from external_skills import ExternalSkillError, lock_issues, vendor_skill
 from lifecycle import STATES
 from risk import RiskError, compute_tier
 
@@ -139,6 +140,34 @@ def tier(args: argparse.Namespace) -> int:
     if args.run_id and snapshot is not None:
         evidence.record_risk_assessment(root, Path.cwd(), args.run_id, result, snapshot)
     print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
+def skills_verify(args: argparse.Namespace) -> int:
+    problems = lock_issues(Path.cwd())
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if not problems:
+        print("external skills are pinned, licensed and unmodified")
+    return EXIT_FAILED if problems else 0
+
+
+def skills_vendor(args: argparse.Namespace) -> int:
+    try:
+        entry = vendor_skill(
+            Path.cwd(),
+            args.name,
+            args.repository,
+            args.commit,
+            args.source_path,
+            args.license,
+            args.license_file,
+        )
+    except ExternalSkillError as error:
+        raise EvidenceError(str(error)) from error
+    print(
+        f"vendored {entry['name']} at {entry['commit']} ({len(entry['files'])} files)"
+    )
     return 0
 
 
@@ -339,6 +368,30 @@ def build_parser() -> argparse.ArgumentParser:
     lesson_status.add_argument("--decision-evidence", required=True)
     lesson_status.add_argument("--reason", required=True)
     lesson_status.set_defaults(handler=_wrap(evidence.lesson_status_command))
+
+    skills = commands.add_parser("skills", help="pinned external skills (§15.3)")
+    skill_commands = skills.add_subparsers(dest="skills_command", required=True)
+    verify = skill_commands.add_parser(
+        "verify", help="fail unless every external skill is pinned and unmodified"
+    )
+    verify.set_defaults(handler=skills_verify)
+    vendor = skill_commands.add_parser(
+        "vendor", help="vendor an external skill at an exact commit SHA"
+    )
+    vendor.add_argument("name")
+    vendor.add_argument("--repository", required=True)
+    vendor.add_argument("--commit", required=True, help="exact 40-character SHA")
+    vendor.add_argument(
+        "--path", dest="source_path", required=True, help="skill directory upstream"
+    )
+    vendor.add_argument("--license", required=True, help="SPDX identifier")
+    vendor.add_argument(
+        "--license-file",
+        action="append",
+        required=True,
+        help="upstream licence file (repeat for NOTICE files)",
+    )
+    vendor.set_defaults(handler=skills_vendor)
 
     review = commands.add_parser("review", help="review-loop verdicts")
     review_commands = review.add_subparsers(dest="review_command", required=True)
