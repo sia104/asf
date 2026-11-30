@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -168,3 +169,84 @@ def test_a_failed_update_restores_the_previous_tree_and_lock(
         "external",
         "external.lock.json",
     ]
+
+
+def test_root_skills_and_directory_collisions(tmp_path: Path) -> None:
+    root = tmp_path / "root-skill"
+    (root / "UPSTREAM-NOTICE").mkdir(parents=True)
+    (root / "SKILL.md").write_text("---\nname: r\ndescription: R.\n---\n", "utf-8")
+    (root / "UPSTREAM-NOTICE" / "notes.md").write_text("n\n", encoding="utf-8")
+    (root / "LICENSE").write_text("MIT\n", encoding="utf-8")
+    (root / "NOTICE").write_text("n\n", encoding="utf-8")
+    command("git", "init", "-q", "-b", "main", cwd=root)
+    command("git", "config", "user.email", "up@example.invalid", cwd=root)
+    command("git", "config", "user.name", "Upstream", cwd=root)
+    command("git", "config", "uploadpack.allowAnySHA1InWant", "true", cwd=root)
+    command("git", "add", ".", cwd=root)
+    command("git", "commit", "-qm", "root", cwd=root)
+    commit = command("git", "rev-parse", "HEAD", cwd=root).stdout.strip()
+    project = tmp_path / "project"
+    project.mkdir()
+    with pytest.raises(ExternalSkillError, match="licence file name collides"):
+        vendor_skill(project, "r", root.as_uri(), commit, ".", "MIT", ["NOTICE"])
+    entry = vendor_skill(project, "r", root.as_uri(), commit, ".", "MIT", ["LICENSE"])
+    assert "SKILL.md" in entry["files"]  # type: ignore[operator]
+    assert lock_issues(project) == []
+
+
+def test_an_interrupt_right_after_the_swap_restores_the_previous_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, commit = make_upstream(tmp_path)
+    upstream = tmp_path / "upstream"
+    (upstream / "skills" / "demo" / "SKILL.md").write_text("second\n", "utf-8")
+    command("git", "commit", "-qam", "second", cwd=upstream)
+    second = command("git", "rev-parse", "HEAD", cwd=upstream).stdout.strip()
+    project = tmp_path / "project"
+    project.mkdir()
+    vendor(project, url, commit)
+    before = (project / LOCK_FILE).read_bytes()
+    original_rename = Path.rename
+
+    def rename_then_interrupt(self: Path, target: Path) -> Path:
+        result = original_rename(self, target)
+        if self.name == "tree":
+            raise KeyboardInterrupt  # after the new tree is in place
+        return result
+
+    monkeypatch.setattr(Path, "rename", rename_then_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        vendor(project, url, second)
+    monkeypatch.undo()
+    assert (project / LOCK_FILE).read_bytes() == before
+    assert lock_issues(project) == []
+
+
+def test_a_fresh_checkout_with_autocrlf_still_verifies(tmp_path: Path) -> None:
+    url, commit = make_upstream(tmp_path)
+    upstream = tmp_path / "upstream"
+    (upstream / "skills" / "demo" / "crlf.txt").write_bytes(b"a\r\nb\n")
+    command("git", "add", ".", cwd=upstream)
+    command("git", "commit", "-qm", "mixed endings", cwd=upstream)
+    mixed = command("git", "rev-parse", "HEAD", cwd=upstream).stdout.strip()
+    project = tmp_path / "project"
+    project.mkdir()
+    vendor(project, url, mixed)
+    shutil.copy2(PROJECT_ROOT / ".gitattributes", project / ".gitattributes")
+    command("git", "init", "-q", "-b", "master", cwd=project)
+    command("git", "config", "user.email", "p@example.invalid", cwd=project)
+    command("git", "config", "user.name", "Project", cwd=project)
+    command("git", "add", ".", cwd=project)
+    command("git", "commit", "-qm", "vendor", cwd=project)
+    clone = tmp_path / "clone"
+    command(
+        "git",
+        "clone",
+        "-q",
+        "-c",
+        "core.autocrlf=true",
+        str(project),
+        str(clone),
+        cwd=tmp_path,
+    )
+    assert lock_issues(clone) == []

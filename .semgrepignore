@@ -1,3 +1,0 @@
-# Vendored third-party skills are pinned by SHA and hash-verified
-# (skills/external.lock.json, `asf skills verify`); Semgrep scans our own code.
-skills/external/

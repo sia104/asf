@@ -322,12 +322,22 @@ def _tree_entries(
     repository: Path, commit: str, path: str
 ) -> list[tuple[str, str, str, str]]:
     """``(mode, type, object, path)`` for each entry under ``path`` at ``commit``."""
-    listing = _git(repository, "ls-tree", "-r", "-z", "--full-tree", commit, "--", path)
+    arguments = ["ls-tree", "-r", "-z", "--full-tree", commit]
+    if path != ".":
+        arguments += ["--", path]
+    listing = _git(repository, *arguments)
     entries = []
     for item in filter(None, listing.split(b"\0")):
-        meta, name = item.split(b"\t", 1)
+        meta, raw = item.split(b"\t", 1)
         mode, kind, obj = meta.decode("ascii").split(" ")
-        entries.append((mode, kind, obj, name.decode("utf-8", "surrogateescape")))
+        name = raw.decode("utf-8", "surrogateescape")
+        parts = name.split("/")
+        if any(
+            part in ("", ".", "..") or part.casefold() == ".git" or "\\" in part
+            for part in parts
+        ):
+            raise ExternalSkillError(f"unsafe path in the upstream tree: {name!r}")
+        entries.append((mode, kind, obj, name))
     return entries
 
 
@@ -361,13 +371,23 @@ def upstream_files(
     with tempfile.TemporaryDirectory(prefix="asf-vendor-") as temporary:
         bare = Path(temporary)
         _git(bare, "init", "-q", "--bare")
-        _git(bare, "fetch", "-q", "--depth", "1", repository, commit)
+        _git(
+            bare,
+            "-c",
+            "fetch.fsckObjects=true",
+            "fetch",
+            "-q",
+            "--depth",
+            "1",
+            repository,
+            commit,
+        )
         if _git(bare, "rev-parse", "--verify", f"{commit}^{{commit}}").strip() != (
             commit.encode("ascii")
         ):
             raise ExternalSkillError("the fetched commit does not match the pin")
         files: Blobs = {}
-        prefix = f"{source_path}/"
+        prefix = "" if source_path == "." else f"{source_path}/"
         for mode, kind, obj, path in _tree_entries(bare, commit, source_path):
             if not path.startswith(prefix):
                 raise ExternalSkillError(
@@ -378,8 +398,9 @@ def upstream_files(
             raise ExternalSkillError(
                 f"source path not found at the commit: {source_path}"
             )
-        names = [f"UPSTREAM-{PurePosixPath(item).name}" for item in sources]
-        taken = {name.casefold() for name in files}
+        names = [licence_name(item) for item in sources]
+        # Top-level names of files and directories alike, case-insensitively.
+        taken = {name.split("/", 1)[0].casefold() for name in files}
         for item, name in zip(sources, names, strict=True):
             entries = [
                 entry for entry in _tree_entries(bare, commit, item) if entry[3] == item
@@ -414,8 +435,11 @@ def _project_lock(project_root: Path) -> Iterator[None]:
 
 
 def _write_tree(directory: Path, files: Blobs) -> None:
+    root = directory.resolve()
     for relative, (content, executable) in files.items():
         target = directory / relative
+        if not target.resolve().is_relative_to(root):
+            raise ExternalSkillError(f"vendored path escapes the tree: {relative!r}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
         target.chmod(0o755 if executable else 0o644)
@@ -473,20 +497,24 @@ def vendor_skill(
         )
         backup = staging.with_name(staging.name.replace("staging", "previous"))
         previous_lock = lock_path.read_bytes() if lock_path.is_file() else None
-        installed = False
+        staged_tree = staging / "tree"
+        written = succeeded = False
         try:
-            _write_tree(staging / "tree", files)
+            _write_tree(staged_tree, files)
+            written = True
             staged_lock = staging / "lock.json"
             staged_lock.write_text(
                 json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
             if destination.exists():
                 destination.rename(backup)
-            (staging / "tree").rename(destination)
-            installed = True
+            staged_tree.rename(destination)
             staged_lock.replace(lock_path)
+            succeeded = True
         except BaseException:
-            if installed:
+            # Recover from what is on disk, not from how far the code got: an
+            # interrupt can land between a rename and the next statement.
+            if written and not staged_tree.exists() and destination.exists():
                 shutil.rmtree(destination)
             if backup.exists():
                 backup.rename(destination)
@@ -497,7 +525,8 @@ def vendor_skill(
             raise
         finally:
             shutil.rmtree(staging, ignore_errors=True)
-            shutil.rmtree(backup, ignore_errors=True)
+            if succeeded:  # a failed recovery keeps the backup for the human
+                shutil.rmtree(backup, ignore_errors=True)
     return entry
 
 
@@ -510,7 +539,7 @@ def upstream_issues(project_root: Path, refs: Sequence[str] = ()) -> list[str]:
     for entry in lock["skills"] if lock else []:
         name = entry["name"]
         try:
-            expected, _ = upstream_files(
+            expected, licence_names = upstream_files(
                 entry["repository"],
                 entry["commit"],
                 entry["source_path"],
@@ -519,6 +548,8 @@ def upstream_issues(project_root: Path, refs: Sequence[str] = ()) -> list[str]:
         except ExternalSkillError as error:
             problems.append(f"{name}: {error}")
             continue
+        if entry["license"]["files"] != licence_names:
+            problems.append(f"{name}: locked licence files differ from upstream")
         directory = project_root / VENDOR_ROOT / name
         for relative in sorted(set(expected) | set(entry["files"])):
             path = directory / relative
