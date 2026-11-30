@@ -220,8 +220,27 @@ def inherited_articles(core_root: Path) -> dict[str, str]:
     return dict(digests)
 
 
-def require_article(project_root: Path, article: str | None) -> tuple[str, str]:
-    """Return the cited article ID and the SHA-256 of its normalized text."""
+def approved_digests(
+    project_root: Path, refs: list[str], core_root: Path
+) -> dict[str, str]:
+    """Articles approved outside the candidate: inherited ones and the base's."""
+    approved = inherited_articles(core_root)
+    for ref in refs:
+        base = tree_constitution(project_root, ref)
+        if base is not None:
+            approved.update(article_digests(base))
+    return approved
+
+
+def require_article(
+    project_root: Path, article: str | None, approved: dict[str, str]
+) -> tuple[str, str]:
+    """Return the cited article ID and the SHA-256 of its normalized text.
+
+    The article must be approved (inherited by the core or on the base branch)
+    with exactly the text it has now; an article that exists only in the
+    candidate cannot be cited until it lands.
+    """
     if not article or not ARTICLE_ID.fullmatch(article.strip()):
         raise ConstitutionError(
             "a ruling must cite a constitution article by ID (for example A4)"
@@ -230,6 +249,11 @@ def require_article(project_root: Path, article: str | None) -> tuple[str, str]:
     digests = article_digests(load_constitution(project_root))
     if article not in digests:
         raise ConstitutionError(f"{CONSTITUTION_FILE} has no article {article}")
+    if approved.get(article) != digests[article]:
+        raise ConstitutionError(
+            f"article {article} is not approved on the base branch; only approved "
+            "articles can be cited"
+        )
     return article, digests[article]
 
 

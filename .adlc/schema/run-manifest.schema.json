@@ -444,6 +444,14 @@
           },
           "provenance": {
             "const": "interactive-tty-challenge"
+          },
+          "article": {
+            "type": "string",
+            "pattern": "^A[1-9][0-9]*$"
+          },
+          "article_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
           }
         }
       }
@@ -508,6 +516,54 @@
         },
         "additionalProperties": false
       }
+    },
+    "rulings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "actor",
+          "article",
+          "summary",
+          "state",
+          "evidence",
+          "recorded_at",
+          "article_sha256"
+        ],
+        "properties": {
+          "actor": {
+            "const": "agent"
+          },
+          "article": {
+            "type": "string",
+            "pattern": "^A[1-9][0-9]*$"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "recorded_at": {
+            "type": "string"
+          },
+          "article_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "citations_from_decision": {
+      "type": "integer",
+      "minimum": 0
     }
   },
   "additionalProperties": false

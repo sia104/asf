@@ -460,19 +460,29 @@ def test_escalation_resumes_only_on_a_human_ruling(tmp_path: Path) -> None:
     ]
 
     for attempt in (
-        ("run", "resume", run_id),
+        ("run", "resume", run_id, "--article", "A6"),
         ("run", "transition", run_id, "waiting-usage"),
     ):
         refused = asf(repo, *attempt, check=False)
         assert refused.returncode == 2
+    # A valid citation still needs the human at a terminal.
+    assert (
+        "interactive terminal"
+        in asf(repo, "run", "resume", run_id, "--article", "A6", check=False).stderr
+    )
     assert state_of(repo, run_id) == "escalated"
 
-    status, output = asf_with_terminal(repo, "run", "resume", run_id)
+    unknown = unused_article(repo)
+    no_article = asf(repo, "run", "resume", run_id, "--article", unknown, check=False)
+    assert no_article.returncode == 2
+    assert f"has no article {unknown}" in no_article.stderr
+    status, output = asf_with_terminal(repo, "run", "resume", run_id, "--article", "A6")
     assert status == 0, output
     assert "Escalation reason: bound hit" in output
     value = manifest(repo, run_id)
     assert value["lifecycle"]["current_state"] == "waiting-usage"
     assert value["human_decisions"][-1]["kind"] == "ruling"
+    assert value["human_decisions"][-1]["article"] == "A6"
     asf(repo, "run", "resume", run_id)
     assert state_of(repo, run_id) == "awaiting-go"
 
@@ -481,7 +491,7 @@ def test_escalation_resumes_only_on_a_human_ruling(tmp_path: Path) -> None:
     asf(repo, "run", "transition", run_id, "waiting-usage", "--reason", "limit again")
     asf(repo, "run", "resume", run_id)
     assert state_of(repo, run_id) == "escalated"
-    status, output = asf_with_terminal(repo, "run", "resume", run_id)
+    status, output = asf_with_terminal(repo, "run", "resume", run_id, "--article", "A5")
     assert status == 0, output
     assert "Escalation reason: protected path" in output
     assert state_of(repo, run_id) == "awaiting-go"
@@ -493,6 +503,88 @@ def unused_article(repo: Path) -> str:
         r"^## A([0-9]+)\.", (repo / "CONSTITUTION.md").read_text(), re.M
     )
     return f"A{max(map(int, numbers)) + 1}"
+
+
+def test_rulings_must_cite_an_existing_constitution_article(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    ruling = ("ruling", "record", run_id, "--summary", "took the stricter reading")
+    missing = asf(repo, *ruling, check=False)
+    assert missing.returncode == 2
+    assert "--article" in missing.stderr
+    unknown = unused_article(repo)
+    for article, message in (("4", "by ID"), (unknown, f"has no article {unknown}")):
+        refused = asf(repo, *ruling, "--article", article, check=False)
+        assert refused.returncode == 2
+        assert message in refused.stderr
+    assert manifest(repo, run_id)["rulings"] == []
+
+    # A citation resolves only against the approved constitution.
+    constitution = repo / "CONSTITUTION.md"
+    approved = constitution.read_text(encoding="utf-8")
+    constitution.write_text(
+        approved.replace("Rule: Work follows", "Rule: Skip"), "utf-8"
+    )
+    unapproved = asf(repo, *ruling, "--article", "A8", check=False)
+    assert unapproved.returncode == 2
+    assert "must cite the approved constitution" in unapproved.stderr
+    # An article that exists only in the candidate cannot be cited.
+    added = unused_article(repo)
+    constitution.write_text(
+        approved + f"\n## {added}. Candidate rule\n\nRule: new.\n", "utf-8"
+    )
+    candidate_only = asf(repo, *ruling, "--article", added, check=False)
+    assert candidate_only.returncode == 2
+    assert f"article {added} is not approved on the base branch" in (
+        candidate_only.stderr
+    )
+    constitution.write_text(approved, encoding="utf-8")
+
+    asf(repo, *ruling, "--article", "A8")
+    recorded = manifest(repo, run_id)["rulings"]
+    assert [(item["article"], item["actor"]) for item in recorded] == [("A8", "agent")]
+    assert re.fullmatch(r"[0-9a-f]{64}", recorded[0]["article_sha256"])
+
+    # A ruling record without an article is rejected when the ledger is read.
+    def strip_article(value: dict[str, Any]) -> None:
+        del value["rulings"][0]["article"]
+
+    with pytest.raises(evidence.EvidenceError, match="cites no constitution article"):
+        evidence.update_manifest(repo / ".adlc", run_id, strip_article)
+
+    # A human ruling recorded before rulings cited articles (a run without the
+    # "rulings" list) stays readable; a current run's ruling must cite one.
+    legacy = {
+        "kind": "ruling",
+        "decision": "resume",
+        "state": "escalated",
+        "visit": 1,
+        "actor": "human",
+        "provenance": "interactive-tty-challenge",
+    }
+    old_run = {**manifest(repo, run_id), "human_decisions": [legacy]}
+    del old_run["rulings"]
+    evidence.validate_manifest(old_run, run_id)
+    with pytest.raises(evidence.EvidenceError, match="cites no constitution article"):
+        evidence.validate_manifest({**old_run, "rulings": []}, run_id)
+    # The first agent ruling of a legacy run is accepted; citations start there.
+    legacy_id = create_run(repo, tmp_path, "legacy-run")
+
+    def make_legacy(value: dict[str, Any]) -> None:
+        del value["rulings"]
+        value["human_decisions"].append(legacy)
+
+    evidence.update_manifest(repo / ".adlc", legacy_id, make_legacy)
+    asf(repo, "ruling", "record", legacy_id, "--article", "A4", "--summary", "s")
+    upgraded = manifest(repo, legacy_id)
+    assert upgraded["citations_from_decision"] == 1
+    assert [item["article"] for item in upgraded["rulings"]] == ["A4"]
+
+    asf(repo, "run", "transition", run_id, "escalated", "--reason", "bound hit")
+    unruled = asf(repo, "run", "resume", run_id, check=False)
+    assert unruled.returncode == 2
+    assert "must cite a constitution article" in unruled.stderr
+    assert state_of(repo, run_id) == "escalated"
 
 
 def test_constitution_articles_may_be_added_but_not_removed_or_changed(

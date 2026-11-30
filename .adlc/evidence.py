@@ -37,7 +37,15 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from adlc_config import ConfigError, load_config
-from constitution import constitution_weakening, inherited_weakening, ref_weakening
+from constitution import (
+    ARTICLE_ID,
+    ConstitutionError,
+    approved_digests,
+    constitution_weakening,
+    inherited_weakening,
+    ref_weakening,
+    require_article,
+)
 from gitops import GitOpsError, bootstrap_project
 from human import HumanConfirmationError, confirm_human
 from lifecycle import (
@@ -53,7 +61,13 @@ from lifecycle import (
     lifecycle_from_dict,
     new_lifecycle,
 )
-from preflight import EXPECTED_ADLC_VERSION, QUALITY_GATE_ISSUE_CODES, run_preflight
+from preflight import (
+    EXPECTED_ADLC_VERSION,
+    QUALITY_GATE_ISSUE_CODES,
+    TrustedBaseError,
+    run_preflight,
+    trusted_base_refs,
+)
 from preflight import quality_gate_issues as preflight_quality_gate_issues
 from risk import RiskError, base_published_on_origin
 
@@ -627,12 +641,29 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
         if gate.get("source") != GATE_SOURCE:
             raise EvidenceError("quality gate results must come from asf gate run")
     require_list(manifest["risk_assessments"], "risk_assessments")
+    citations_start = manifest.get("citations_from_decision", 0)
+    if not isinstance(citations_start, int) or citations_start < 0:
+        raise EvidenceError("citations_from_decision must be a non-negative integer")
     for index, decision_value in enumerate(
         require_list(manifest["human_decisions"], "human_decisions")
     ):
         decision = require_mapping(decision_value, f"human_decisions[{index}]")
         if decision.get("actor") != "human" or not decision.get("provenance"):
             raise EvidenceError(f"human_decisions[{index}] lacks verified provenance")
+        # Rulings recorded before citations were required have no article and
+        # stay readable: a run created since then has a "rulings" list, and a
+        # legacy run records where citations start when it gains one.
+        if (
+            decision.get("kind") == "ruling"
+            and "rulings" in manifest
+            and index >= citations_start
+        ):
+            validate_ruling_article(decision, f"human_decisions[{index}]")
+    for index, ruling_value in enumerate(
+        require_list(manifest.get("rulings", []), "rulings")
+    ):
+        ruling = require_mapping(ruling_value, f"rulings[{index}]")
+        validate_ruling_article(ruling, f"rulings[{index}]")
     require_list(manifest["failures_and_interventions"], "failures_and_interventions")
 
     for index, artifact_value in enumerate(
@@ -668,6 +699,38 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
             commit = artifact.get("commit")
             if not isinstance(commit, str) or not commit:
                 raise EvidenceError(f"artifacts[{index}].commit is invalid")
+
+
+def validate_ruling_article(ruling: dict[str, Any], label: str) -> None:
+    article = ruling.get("article")
+    if not isinstance(article, str) or not ARTICLE_ID.fullmatch(article):
+        raise EvidenceError(f"{label} cites no constitution article")
+
+
+def cited_article(
+    root: Path, project_root: Path, base_branch: str, article: str | None
+) -> tuple[str, str]:
+    """Resolve a citation against the approved constitution only.
+
+    Returns the article ID and the SHA-256 of the cited text, so the ledger
+    records exactly which rule the ruling relied on.
+    """
+    try:
+        refs = trusted_base_refs(project_root, base_branch)
+    except TrustedBaseError as error:
+        raise EvidenceError(f"the constitution cannot be checked: {error}") from error
+    findings = constitution_weakening(project_root, refs, root)
+    if findings:
+        raise EvidenceError(
+            "rulings must cite the approved constitution, but it is weakened: "
+            + "; ".join(findings)
+        )
+    try:
+        return require_article(
+            project_root, article, approved_digests(project_root, refs, root)
+        )
+    except ConstitutionError as error:
+        raise EvidenceError(str(error)) from error
 
 
 def load_manifest(root: Path, run_id: str) -> dict[str, Any]:
@@ -985,6 +1048,7 @@ def create_run(args: argparse.Namespace) -> None:
         "verification": {"quality_gates": [], "unverified_acceptance_criteria": []},
         "risk_assessments": [],
         "human_decisions": [],
+        "rulings": [],
         "failures_and_interventions": [],
         "artifacts": artifacts,
     }
@@ -1667,7 +1731,11 @@ def transition_run(
 
 
 def resume_run(
-    root: Path, project_root: Path, run_id: str, reason: str | None
+    root: Path,
+    project_root: Path,
+    run_id: str,
+    reason: str | None,
+    article: str | None = None,
 ) -> dict[str, Any]:
     manifest = load_run(root, run_id)
     state = manifest_lifecycle(manifest)
@@ -1677,6 +1745,9 @@ def resume_run(
     decision: dict[str, Any] | None = None
     if state.current_state == ESCALATED:
         reject_sensitive_text(reason, "reason")
+        article, article_sha256 = cited_article(
+            root, project_root, manifest["git"]["base_branch"], article
+        )
         # The transition that started this escalation visit, even if the run
         # has since been suspended for usage and resumed back to escalated.
         escalation = manifest["transitions"][state.visit - 1].get("reason")
@@ -1694,6 +1765,8 @@ def resume_run(
             "visit": state.visit,
             "resume_to": target,
             "reason": reason,
+            "article": article,
+            "article_sha256": article_sha256,
             "recorded_at": utc_now(),
             **provenance,
         }
@@ -1707,6 +1780,43 @@ def resume_run(
         expected=(state.current_state, state.visit),
         resume=True,
     )
+
+
+def ruling_record(
+    root: Path,
+    project_root: Path,
+    run_id: str,
+    article: str | None,
+    summary: str,
+    evidence: Sequence[str] = (),
+) -> None:
+    """Log an agent ruling (P4). It must cite an existing constitution article."""
+    base_branch = load_run(root, run_id)["git"]["base_branch"]
+    article, article_sha256 = cited_article(root, project_root, base_branch, article)
+    if not summary.strip():
+        raise EvidenceError("a ruling requires a summary")
+    reject_sensitive_text(summary, "ruling summary")
+    references = list(evidence)
+
+    def record(manifest: dict[str, Any]) -> None:
+        state = require_open_run(manifest)
+        ensure_evidence_refs(manifest, references)
+        if "rulings" not in manifest:  # a run created before rulings cited articles
+            manifest["rulings"] = []
+            manifest["citations_from_decision"] = len(manifest["human_decisions"])
+        manifest["rulings"].append(
+            {
+                "actor": "agent",
+                "article": article,
+                "article_sha256": article_sha256,
+                "summary": summary,
+                "state": state.current_state,
+                "evidence": references,
+                "recorded_at": utc_now(),
+            }
+        )
+
+    update_manifest(root, run_id, record, event_type="ruling.recorded")
 
 
 def spec_record(root: Path, project_root: Path, run_id: str, path_value: str) -> str:
