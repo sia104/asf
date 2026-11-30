@@ -18,7 +18,12 @@ from pathlib import Path
 import evidence
 from adlc_config import ConfigError, load_config
 from evidence import EvidenceError
-from external_skills import ExternalSkillError, lock_issues, vendor_skill
+from external_skills import (
+    ExternalSkillError,
+    lock_issues,
+    upstream_issues,
+    vendor_skill,
+)
 from lifecycle import STATES
 from risk import RiskError, compute_tier
 
@@ -144,7 +149,7 @@ def tier(args: argparse.Namespace) -> int:
 
 
 def skills_verify(args: argparse.Namespace) -> int:
-    problems = lock_issues(Path.cwd())
+    problems = upstream_issues(Path.cwd()) if args.upstream else lock_issues(Path.cwd())
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if not problems:
@@ -373,6 +378,11 @@ def build_parser() -> argparse.ArgumentParser:
     skill_commands = skills.add_subparsers(dest="skills_command", required=True)
     verify = skill_commands.add_parser(
         "verify", help="fail unless every external skill is pinned and unmodified"
+    )
+    verify.add_argument(
+        "--upstream",
+        action="store_true",
+        help="also re-fetch each pinned commit and compare the vendored bytes",
     )
     verify.set_defaults(handler=skills_verify)
     vendor = skill_commands.add_parser(
