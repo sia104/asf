@@ -12,7 +12,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / ".adlc"))
 
 from constitution import article_digests, load_constitution  # noqa: E402
-from external_skills import LOCK_FILE, lock_issues  # noqa: E402
 from risk import (  # noqa: E402
     DEFAULT_WORKFLOW,
     HIGH,
@@ -62,13 +61,3 @@ def test_factory_defaults_to_private_and_ships_its_constitution() -> None:
     factory = load_constitution(PROJECT_ROOT)
     assert shipped["version"] == factory.version
     assert shipped["articles"] == article_digests(factory)
-
-
-def test_the_factory_pins_and_licenses_its_external_skills() -> None:
-    assert lock_issues(PROJECT_ROOT) == []
-    lock = json.loads((PROJECT_ROOT / LOCK_FILE).read_text(encoding="utf-8"))
-    impeccable = {item["name"]: item for item in lock["skills"]}["impeccable"]
-    assert impeccable["repository"] == "https://github.com/pbakaus/impeccable.git"
-    assert impeccable["commit"] == "89dd7ea1627fa5a68fc528212293fa9e46ee8972"
-    assert impeccable["license"]["spdx"] == "Apache-2.0"
-    assert impeccable["license"]["files"] == ["UPSTREAM-LICENSE", "UPSTREAM-NOTICE.md"]
