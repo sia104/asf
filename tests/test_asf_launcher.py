@@ -67,11 +67,19 @@ def test_installed_asf_command_dispatches_to_project_core(tmp_path: Path) -> Non
     result = run(asf_executable(), "tier", cwd=project / "src")
     assert result.returncode == 0, result.stderr
     assessment = json.loads(result.stdout)
-    # The fixture repository is public and has no origin: first publish is high.
-    assert assessment["tier"] == "high"
+    # New repositories default to private (§9): no origin, no first-publish risk.
+    assert assessment["tier"] == "low"
     assert assessment["changed_paths"] == ["src/app.py"]
+    config = project / ".adlc" / "config.json"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace('"private"', '"public"'),
+        encoding="utf-8",
+    )
+    public = json.loads(run(asf_executable(), "tier", cwd=project / "src").stdout)
+    # A public repository without an origin is a first publication: high risk.
+    assert public["tier"] == "high"
     assert {"kind": "target", "target": "public-repository-first-publish"} in (
-        assessment["reasons"]
+        public["reasons"]
     )
 
 

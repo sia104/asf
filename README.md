@@ -90,6 +90,7 @@ Verify with the commands in [ADLC verification](#adlc-verification) and
 
 * **State machine (§8).** `intake → awaiting-go → planning → sealing → building → reviewing → evaluating → hardening → landing → landed → learning → closed`, with the failure edges `reviewing|evaluating|hardening|landing → building` and `awaiting-go → intake`, plus `any → waiting-usage|escalated|abandoned`. Suspensions resume to the exact prior state. An exit whose facts belong to a later step (for example `planning → sealing`) fails closed with `not implemented (step N)`.
 * **Gates only from executed checks.** No command accepts an asserted pass: the V0.6 `gate`, `stage`, `verification`, `ci`, `merge-context`, `publish`, `close` and generic `decision` commands and the transition outcome argument are gone. A gate result must match its immutable execution record, the hash-chained ledger must be intact, and a result is stale once `HEAD` or the working-tree fingerprint changes. A gate that changes the tree it checks fails.
+* **Constitution (§15.1).** [`CONSTITUTION.md`](CONSTITUTION.md) holds numbered, versioned articles that restate P1–P7 and the AGENTS.md rules. Bootstrap installs it. A project may add articles. Removing or changing an article is a weakened gate (`constitution-weakened`). The check compares the working tree, the index and `HEAD` against each base ref and against the inherited article digests the core ships in `.adlc/defaults/constitution-articles.json`, which also guards a project's first commit. The file must be strict plain Markdown: no raw HTML, code fences, link reference definitions, or control and line-separator characters. `CONSTITUTION.md` is always high risk.
 * **Quality-gate weakening is a hard error** in preflight, `asf run new`, `asf gate run` and gate checks, compared against both the local and the `origin` base branch.
 * **Risk tier (§7)** is computed from changed paths (committed and uncommitted), labels (which can only raise it) and target (high-risk target branches, public-repository first publish). High-risk paths are configured in [`.asf/WORKFLOW.md`](.asf/WORKFLOW.md) (TOML front matter). The bundled default is in `.adlc/defaults/WORKFLOW.md`. Patterns are the union of a non-removable floor, the base-branch config and the working-tree config, so a change cannot lower its own tier.
 * **Hermetic tests.** Every test runs with an isolated `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM=1`, no inherited `GIT_*` variables, no hooks, no signing and an unusual default branch, so host Git configuration cannot change results.
@@ -415,7 +416,7 @@ The current default configuration is:
 ```json
 {
   "base_branch": "master",
-  "repository_visibility": "public"
+  "repository_visibility": "private"
 }
 ```
 
@@ -448,11 +449,9 @@ Human review and merge are not automated.
 
 # Public repository safety
 
-The default repository visibility is currently:
-
-```text
-public
-```
+The default repository visibility is `private` (ASF V1 §9: new repositories
+default to private). Set `repository_visibility` to `public` only for a project
+that is meant to be published.
 
 Before first publication to a public repository, the ADLC performs deterministic checks for obvious publication hazards such as:
 

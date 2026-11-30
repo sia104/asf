@@ -1,4 +1,5 @@
 approved specifications are authoritative
+load CONSTITUTION.md before acting; every ruling cites the article it relies on
 do not silently change requirements
 keep product requirements separate from reusable ADLC governance
 prefer deterministic software/checks where appropriate

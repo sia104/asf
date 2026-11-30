@@ -78,8 +78,13 @@ raise SystemExit(2)
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
 
 
-def test_configuration_defaults_to_public() -> None:
-    assert load_config(PROJECT_ROOT / ".adlc") == AdlcConfig("master", "public")
+def test_configuration_accepts_private_and_public(tmp_path: Path) -> None:
+    for visibility in ("private", "public"):
+        (tmp_path / "config.json").write_text(
+            json.dumps({"base_branch": "master", "repository_visibility": visibility}),
+            encoding="utf-8",
+        )
+        assert load_config(tmp_path) == AdlcConfig("master", visibility)
 
 
 def test_git_environment_is_hermetic(hermetic_git: Path) -> None:

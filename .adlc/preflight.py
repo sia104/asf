@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from adlc_config import ConfigError, load_config
+from constitution import CONSTITUTION_FILE, constitution_weakening
 from gitops import GitOpsError, git_identity, is_project_repository
 
 EXPECTED_ADLC_VERSION = "ASF-V1-dev"
@@ -306,6 +307,7 @@ QUALITY_GATE_ISSUE_CODES = frozenset(
         "quality-gate-baseline-weakened",
         "quality-gate-weakened",
         "quality-gate-configuration-changed",
+        "constitution-weakened",
     }
 )
 
@@ -607,6 +609,15 @@ def quality_gate_issues(
                     human_approval=True,
                 )
             )
+    for finding in constitution_weakening(project_root, refs, adlc_root):
+        problems.append(
+            issue(
+                "constitution-weakened",
+                f"{CONSTITUTION_FILE}: {finding}; articles may be added but not "
+                "removed or changed without human approval on the base branch",
+                human_approval=True,
+            )
+        )
     return problems
 
 

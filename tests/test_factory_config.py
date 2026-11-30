@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / ".adlc"))
 
+from constitution import article_digests, load_constitution  # noqa: E402
 from risk import (  # noqa: E402
     DEFAULT_WORKFLOW,
     HIGH,
@@ -41,8 +43,21 @@ def test_factory_workflow_keeps_every_default() -> None:
         ("specs/asf-v1.md", HIGH),
         ("pyproject.toml", HIGH),
         ("uv.lock", HIGH),
+        ("CONSTITUTION.md", HIGH),
         ("docs/notes.md", LOW),
     ],
 )
 def test_factory_repository_paths(path: str, tier: str) -> None:
     assert assess([path], [], PRIVATE, FACTORY).tier == tier
+
+
+def test_factory_defaults_to_private_and_ships_its_constitution() -> None:
+    config = json.loads((PROJECT_ROOT / ".adlc" / "config.json").read_text())
+    assert config["repository_visibility"] == "private"
+    # The core's inherited article digests must match the factory constitution.
+    shipped = json.loads(
+        (PROJECT_ROOT / ".adlc" / "defaults" / "constitution-articles.json").read_text()
+    )
+    factory = load_constitution(PROJECT_ROOT)
+    assert shipped["version"] == factory.version
+    assert shipped["articles"] == article_digests(factory)

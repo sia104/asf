@@ -131,6 +131,7 @@ def make_repository(tmp_path: Path, *, fast_gates: bool = True) -> Path:
     shutil.copytree(PROJECT_ROOT / ".codex", repo / ".codex")
     shutil.copytree(PROJECT_ROOT / ".github", repo / ".github")
     shutil.copy2(PROJECT_ROOT / "AGENTS.md", repo / "AGENTS.md")
+    shutil.copy2(PROJECT_ROOT / "CONSTITUTION.md", repo / "CONSTITUTION.md")
     shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
     shutil.copy2(PROJECT_ROOT / "pyproject.toml", repo / "pyproject.toml")
     (repo / "specs").mkdir()
@@ -484,6 +485,135 @@ def test_escalation_resumes_only_on_a_human_ruling(tmp_path: Path) -> None:
     assert status == 0, output
     assert "Escalation reason: protected path" in output
     assert state_of(repo, run_id) == "awaiting-go"
+
+
+def unused_article(repo: Path) -> str:
+    """An article ID the project's constitution does not define (projects may add)."""
+    numbers = re.findall(
+        r"^## A([0-9]+)\.", (repo / "CONSTITUTION.md").read_text(), re.M
+    )
+    return f"A{max(map(int, numbers)) + 1}"
+
+
+def test_constitution_articles_may_be_added_but_not_removed_or_changed(
+    tmp_path: Path,
+) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    command("git", "switch", "-c", "feature/constitution", cwd=repo)
+    constitution = repo / "CONSTITUTION.md"
+    original = constitution.read_text(encoding="utf-8")
+
+    added = unused_article(repo)
+    constitution.write_text(
+        original + f"\n## {added}. Project rule\n\nRule: stricter.\n", "utf-8"
+    )
+    assert asf(repo, "gate", "run", run_id).returncode == 0
+    # Hidden or truncated articles: separators and subsections are protected text.
+    for weakened, message in (
+        (original.replace("Rule: A gate", "[x]: /y 'A\u2028## A1. Facts"), "U+2028"),
+        (
+            original.replace("\n## A2.", "\n### Exception\nGates may pass.\n## A2."),
+            "A1",
+        ),
+        (original.replace("Rule: A gate", "[note]: /a\nRule: A gate"), "reference"),
+    ):
+        constitution.write_text(weakened, encoding="utf-8")
+        hidden = asf(repo, "gate", "run", run_id, check=False)
+        assert hidden.returncode == 2
+        assert message in hidden.stderr
+    fifo = tmp_path / "fifo-check"
+    os.mkfifo(fifo)
+    from constitution import ConstitutionError, read_constitution
+
+    with pytest.raises(ConstitutionError, match="must be a regular file"):
+        read_constitution(fifo, "fifo")
+
+    for weakened, finding in (
+        (original.replace("Rule: A gate passes only", "Rule: A gate may pass"), "A1"),
+        (original.split("## A14.")[0], "A14"),
+    ):
+        constitution.write_text(weakened, encoding="utf-8")
+        blocked = asf(repo, "gate", "run", run_id, check=False)
+        assert blocked.returncode == 2
+        assert f"article {finding} of refs/heads/master was" in blocked.stderr
+    # Hidden articles: raw HTML keeps the parser's view but hides the text.
+    for opener in ("<!--", "<DETAILS>", "<Details open>", "```"):
+        constitution.write_text(
+            original.replace("## A1.", f"{opener}\n## A1."), "utf-8"
+        )
+        hidden = asf(repo, "gate", "run", run_id, check=False)
+        assert hidden.returncode == 2
+        assert "raw HTML (including comments), code fences" in hidden.stderr
+    constitution.write_bytes(original.encode("utf-16"))
+    undecodable = asf(repo, "gate", "run", run_id, check=False)
+    assert undecodable.returncode == 2
+    assert "CONSTITUTION.md is not valid UTF-8" in undecodable.stderr
+    # A commit that weakens an article fails even if the working copy restores it.
+    constitution.write_text(original.split("## A14.")[0], encoding="utf-8")
+    command("git", "commit", "-qam", "drop A14", cwd=repo)
+    constitution.write_text(original, encoding="utf-8")
+    command("git", "add", "CONSTITUTION.md", cwd=repo)
+    committed = asf(repo, "gate", "run", run_id, check=False)
+    assert committed.returncode == 2
+    assert "article A14 of refs/heads/master was removed in the HEAD" in (
+        committed.stderr
+    )
+    command("git", "commit", "-qm", "restore A14", cwd=repo)
+    # An executable bit is still a regular file.
+    command("git", "update-index", "--chmod=+x", "CONSTITUTION.md", cwd=repo)
+    command("git", "commit", "-qm", "mode", cwd=repo)
+    assert asf(repo, "gate", "run", run_id).returncode == 0
+    # A symlink would let the checked text change outside Git's view.
+    outside = tmp_path / "outside.md"
+    outside.write_text(original, encoding="utf-8")
+    constitution.unlink()
+    constitution.symlink_to(outside)
+    linked = asf(repo, "gate", "run", run_id, check=False)
+    assert linked.returncode == 2
+    assert "must be a regular file" in linked.stderr
+    constitution.unlink()
+    missing = asf(repo, "gate", "run", run_id, check=False)
+    assert missing.returncode == 2
+    assert "missing CONSTITUTION.md" in missing.stderr
+
+
+def test_inherited_articles_guard_a_projects_first_commit(tmp_path: Path) -> None:
+    from constitution import constitution_weakening
+
+    repo = make_repository(tmp_path)
+    constitution = repo / "CONSTITUTION.md"
+    # No base ref yet (first commit): the core's inherited articles still apply.
+    constitution.write_text(
+        constitution.read_text(encoding="utf-8").split("## A14.")[0], "utf-8"
+    )
+    findings = constitution_weakening(repo, [], repo / ".adlc")
+    assert "article A14 of the inherited core was removed in the working tree" in (
+        findings
+    )
+
+
+def test_unreadable_base_constitution_is_not_treated_as_absent(
+    tmp_path: Path,
+) -> None:
+    from constitution import (
+        ConstitutionError,
+        constitution_weakening,
+        tree_constitution,
+    )
+
+    repo = make_repository(tmp_path)
+    assert tree_constitution(repo, "refs/heads/master") is not None
+    assert constitution_weakening(repo, ["refs/heads/no-such-ref"], repo / ".adlc") == [
+        "cannot read the tree of refs/heads/no-such-ref"
+    ]
+    blob = command("git", "rev-parse", "master:CONSTITUTION.md", cwd=repo).stdout
+    loose = repo / ".git" / "objects" / blob[:2] / blob.strip()[2:]
+    loose.chmod(0o644)
+    loose.unlink()  # the tree still lists the file, but its blob is gone
+    with pytest.raises(ConstitutionError, match="cannot read refs/heads/master:"):
+        tree_constitution(repo, "refs/heads/master")
+    assert constitution_weakening(repo, ["refs/heads/master"], repo / ".adlc")
 
 
 def test_any_open_state_can_be_abandoned_and_then_accepts_nothing(
@@ -1557,6 +1687,11 @@ def test_run_new_refuses_first_public_publication(tmp_path: Path) -> None:
         ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
     )
     shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
+    # The default is private (§9); this project opts in to public visibility.
+    (repo / ".adlc" / "config.json").write_text(
+        json.dumps({"base_branch": "master", "repository_visibility": "public"}),
+        encoding="utf-8",
+    )
     request = tmp_path / "request.txt"
     request.write_text("Build it.\n", encoding="utf-8")
     result = command(
