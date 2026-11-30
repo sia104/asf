@@ -37,7 +37,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from adlc_config import ConfigError, load_config
-from constitution import constitution_weakening, inherited_weakening
+from constitution import constitution_weakening, inherited_weakening, ref_weakening
 from gitops import GitOpsError, bootstrap_project
 from human import HumanConfirmationError, confirm_human
 from lifecycle import (
@@ -883,7 +883,10 @@ def create_run(args: argparse.Namespace) -> None:
         def constitution_before_publish() -> None:
             # The staged and committed constitution (after Git attributes and
             # filters) must keep the inherited articles before anything is pushed.
-            findings = constitution_weakening(project_root, [], root)
+            # The base branch is what gets pushed, and it may differ from HEAD.
+            findings = constitution_weakening(project_root, [], root) + ref_weakening(
+                project_root, f"refs/heads/{config.base_branch}", root
+            )
             if findings:
                 raise EvidenceError(
                     f"the constitution is weakened ({'; '.join(findings)}); "

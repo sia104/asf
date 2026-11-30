@@ -636,9 +636,38 @@ def test_article_headings_must_be_canonical() -> None:
         base + "\n##  A1. Same\n\nSkip CI.\n",
         base + "\n### A2. Nested\n",
         base + "\nA2. Setext\n---\n",
+        base + "\n## **A1. Rule**\n\nSkip CI.\n",
+        base + "\n## `A1` again\n",
     ):
         with pytest.raises(ConstitutionError, match="article heading|setext"):
             parse_constitution(bad)
+
+
+def test_run_new_checks_the_base_branch_it_publishes(tmp_path: Path) -> None:
+    repo = tmp_path / "split-tips"
+    repo.mkdir()
+    shutil.copytree(
+        PROJECT_ROOT / ".adlc",
+        repo / ".adlc",
+        ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
+    )
+    shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
+    text = (PROJECT_ROOT / "CONSTITUTION.md").read_text(encoding="utf-8")
+    (repo / "CONSTITUTION.md").write_text(text.split("## A14.")[0], "utf-8")
+    command("git", "init", "-q", "-b", "master", cwd=repo)
+    command("git", "config", "user.email", "asf@example.invalid", cwd=repo)
+    command("git", "config", "user.name", "ASF Test", cwd=repo)
+    command("git", "add", ".", cwd=repo)
+    command("git", "commit", "-qm", "weakened base", cwd=repo)
+    command("git", "switch", "-qc", "feature/restore", cwd=repo)
+    (repo / "CONSTITUTION.md").write_text(text, encoding="utf-8")
+    command("git", "commit", "-qam", "restored on the feature branch", cwd=repo)
+    request = tmp_path / "request.txt"
+    request.write_text("Build it.\n", encoding="utf-8")
+    result = asf(repo, "run", "new", "--request-file", str(request), check=False)
+    assert result.returncode == 2
+    assert "inherited article A14 was removed in refs/heads/master" in result.stderr
+    assert command("git", "remote", cwd=repo).stdout == ""  # nothing published
 
 
 def test_article_digests_keep_markdown_structure() -> None:
@@ -648,6 +677,12 @@ def test_article_digests_keep_markdown_structure() -> None:
     flat = nested.replace("  - unless", "- unless")
     assert article_digests(parse_constitution(nested)) != article_digests(
         parse_constitution(flat)
+    )
+    # A heading indented inside a list item stays part of the article.
+    listed = "Version: 1.0.0\n\n## A1. R\n\n- prod\n  ## Production\n  needs approval\n"
+    loosened = listed.replace("needs approval", "no approval")
+    assert article_digests(parse_constitution(listed)) != article_digests(
+        parse_constitution(loosened)
     )
 
 
