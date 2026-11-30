@@ -37,7 +37,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from adlc_config import ConfigError, load_config
-from constitution import inherited_weakening
+from constitution import constitution_weakening, inherited_weakening
 from gitops import GitOpsError, bootstrap_project
 from human import HumanConfirmationError, confirm_human
 from lifecycle import (
@@ -879,7 +879,20 @@ def create_run(args: argparse.Namespace) -> None:
                 f"the constitution is weakened ({'; '.join(inherited)}); "
                 "nothing was committed or published"
             )
-        bootstrap_project(project_root, config)
+
+        def constitution_before_publish() -> None:
+            # The staged and committed constitution (after Git attributes and
+            # filters) must keep the inherited articles before anything is pushed.
+            findings = constitution_weakening(project_root, [], root)
+            if findings:
+                raise EvidenceError(
+                    f"the constitution is weakened ({'; '.join(findings)}); "
+                    "nothing was published"
+                )
+
+        bootstrap_project(
+            project_root, config, before_publish=constitution_before_publish
+        )
     except (ConfigError, GitOpsError) as error:
         raise EvidenceError(str(error)) from error
 

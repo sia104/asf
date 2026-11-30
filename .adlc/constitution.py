@@ -28,6 +28,11 @@ HIDING_CONSTRUCTS = re.compile(r"<[A-Za-z/!?]|^\s*(?:```|~~~)|^ {0,3}\[[^\]]*\]:
 # hide: other C0/C1 controls, and Unicode line and paragraph separators.
 FORBIDDEN_CHARACTERS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 SECTION_HEADING = re.compile(r"^ {0,3}#{1,2}(?:\s|$)")
+# Any ATX heading; one that names an article must use the canonical form.
+ANY_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]+(.*?))?[ \t]*$")
+NAMES_ARTICLE = re.compile(r"^A[0-9]+\b")
+# A setext underline turns the line above it into a heading the parser ignores.
+SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
 INHERITED_ARTICLES = "defaults/constitution-articles.json"
 REGULAR_MODES = (b"100644", b"100755")
 
@@ -56,6 +61,20 @@ def parse_constitution(text: str, source: str = CONSTITUTION_FILE) -> Constituti
         )
     lines = text.split("\n")
     for number, line in enumerate(lines, start=1):
+        heading = ANY_HEADING.match(line)
+        if (
+            heading
+            and NAMES_ARTICLE.match(heading.group(1) or "")
+            and not ARTICLE_HEADING.match(line)
+        ):
+            raise ConstitutionError(
+                f"{source} line {number}: an article heading must be exactly "
+                "'## A<n>. <title>'"
+            )
+        if SETEXT_UNDERLINE.match(line) and number > 1 and lines[number - 2].strip():
+            raise ConstitutionError(
+                f"{source} line {number}: setext headings are not allowed; use '##'"
+            )
         if HIDING_CONSTRUCTS.search(line):
             raise ConstitutionError(
                 f"{source} line {number}: raw HTML (including comments), code "

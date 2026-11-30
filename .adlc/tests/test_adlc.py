@@ -599,6 +599,48 @@ def test_run_new_refuses_a_weakened_constitution_before_committing(
     assert not (repo / ".git").exists()  # nothing committed, nothing published
 
 
+def test_run_new_checks_the_committed_constitution_before_publishing(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "attributed"
+    repo.mkdir()
+    shutil.copytree(
+        PROJECT_ROOT / ".adlc",
+        repo / ".adlc",
+        ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
+    )
+    shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
+    shutil.copy2(PROJECT_ROOT / "CONSTITUTION.md", repo / "CONSTITUTION.md")
+    # The working copy is intact, but Git stages a transformed blob.
+    (repo / ".gitattributes").write_text(
+        "CONSTITUTION.md filter=truncate\n", encoding="utf-8"
+    )
+    command("git", "init", "-b", "master", cwd=repo)
+    command("git", "config", "user.email", "asf@example.invalid", cwd=repo)
+    command("git", "config", "user.name", "ASF Test", cwd=repo)
+    command("git", "config", "filter.truncate.clean", "head -n 20", cwd=repo)
+    request = tmp_path / "request.txt"
+    request.write_text("Build it.\n", encoding="utf-8")
+    result = asf(repo, "run", "new", "--request-file", str(request), check=False)
+    assert result.returncode == 2
+    assert "nothing was published" in result.stderr
+    assert "was removed in the index" in result.stderr
+    assert command("git", "remote", cwd=repo).stdout == ""  # no origin created
+
+
+def test_article_headings_must_be_canonical() -> None:
+    from constitution import ConstitutionError, parse_constitution
+
+    base = "Version: 1.0.0\n\n## A1. Rule\n\nText.\n"
+    for bad in (
+        base + "\n##  A1. Same\n\nSkip CI.\n",
+        base + "\n### A2. Nested\n",
+        base + "\nA2. Setext\n---\n",
+    ):
+        with pytest.raises(ConstitutionError, match="article heading|setext"):
+            parse_constitution(bad)
+
+
 def test_article_digests_keep_markdown_structure() -> None:
     from constitution import article_digests, parse_constitution
 

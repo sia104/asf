@@ -292,7 +292,13 @@ def bootstrap_project(
     project_root: Path,
     config: AdlcConfig,
     runner: RunCommand = run_command,
+    before_publish: Callable[[], None] | None = None,
 ) -> dict[str, str | bool]:
+    """Initialise, commit and publish the base branch.
+
+    ``before_publish`` runs after any initial commit and before an origin is
+    created or anything is pushed; raising from it stops publication.
+    """
     project_root = project_root.resolve()
     git_identity(project_root, runner)
     created_repository = False
@@ -320,6 +326,8 @@ def bootstrap_project(
             runner, project_root, "git", "commit", "-m", "Initialize ADLC repository"
         )
 
+    if before_publish is not None:
+        before_publish()
     origin = ensure_origin(project_root, config, runner)
     if existing_repository:
         prepare_base_branch(project_root, config, runner)
