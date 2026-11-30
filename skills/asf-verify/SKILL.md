@@ -17,7 +17,9 @@ tree.
    some of them.
 3. `asf gate check RUN` must exit 0. It fails if any required gate has not run,
    failed, or is stale.
-4. If a gate fails, start from its name, status and exit code. Read its recorded
+4. Gate output is recorded as evidence verbatim. If a gate could print
+   credentials, stop and escalate (A5, A13) instead of running it.
+5. If a gate fails, start from its name, status and exit code. Read its recorded
    output only after redacting credentials, tokens, authorization headers and
    secret-bearing URLs. Never copy raw gate output into a report (A13). Then
    switch to `asf-debug`. Never edit a gate, its configuration, or the workflow
@@ -25,8 +27,8 @@ tree.
 
 ## Reporting
 
-- Quote the real command output: the gate names, statuses and exit code of
-  `asf gate check`.
+- Quote the real command output: the per-gate names and statuses printed by
+  `asf gate run`, and the result and exit code of `asf gate check`.
 - Name the commit SHA the results are bound to.
 - Report every gate that did not pass, and everything you could not verify. Do not
   round anything up to "done".

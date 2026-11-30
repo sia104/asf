@@ -24,8 +24,12 @@ corrective changes**, unless safety or urgency requires otherwise.
 4. **Fix once.** Write a regression test that fails for this cause, make the
    smallest change that fixes it, and watch the test pass. Revert any exploratory
    edits.
-5. **Check the environment** before blaming the code: tool versions, lockfiles,
-   environment variables, Git configuration, a stale build, a stale gate.
+5. **Check the environment** before blaming the code: tool versions, lockfiles, a
+   stale build, a stale gate. Check variables and Git settings one at a time, and
+   only for presence or known non-secret values (for example
+   `test -n "$VAR" && echo set`, `git config --get core.autocrlf`). Never dump
+   `env`, `printenv`, `git config --list` or remote URLs, because they can carry
+   credentials (A13).
 
 ## Never
 

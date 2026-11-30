@@ -8,7 +8,7 @@ description: Build exactly one ASF task with test-driven development on its feat
 You are the implementer for **one task** (Build stage 3, specification §6.1). Load
 `CONSTITUTION.md`, the frozen specification, `plan.md` and your task entry in
 `tasks.json`. If `good-engineering` is installed (§15.3; it is pending a licence
-decision), follow it. When the task builds a UI, use the pinned Impeccable skill.
+decision), follow it. When the task builds a UI and the pinned Impeccable skill is installed, use it.
 
 ## Rules
 
@@ -24,7 +24,9 @@ decision), follow it. When the task builds a UI, use the pinned Impeccable skill
   `CONSTITUTION.md` or factory code. Never weaken a gate (A9).
 - Keep the change within the size budget (default 600 changed lines, excluding
   lockfiles). If it will not fit, stop and ask for the task to be split.
-- Update the README so a newcomer can set up, run and verify the software (A12).
+- When the task changes how to set up, run or verify the software, update the README
+  (A12). The plan gives `README.md` to that task. If it does not, stop and report
+  it.
 - When a test fails for a reason you do not understand, switch to `asf-debug`.
   Do not pile up fixes.
 
