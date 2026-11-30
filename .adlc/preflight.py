@@ -620,7 +620,7 @@ def quality_gate_issues(
                 human_approval=True,
             )
         )
-    for finding in lock_issues(project_root):
+    for finding in lock_issues(project_root, refs):
         problems.append(issue("external-skill-unpinned", f"external skill: {finding}"))
     return problems
 

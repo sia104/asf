@@ -68,10 +68,14 @@ def edit_lock(project: Path, **changes: object) -> None:
 def test_a_pinned_licensed_unmodified_skill_verifies(tmp_path: Path) -> None:
     directory = write_vendored(tmp_path)
     assert lock_issues(tmp_path) == []
-    (directory / "run.sh").chmod(0o644)
-    assert lock_issues(tmp_path) == [
-        "demo: vendored file mode differs from the lock: run.sh"
-    ]
+    for mode in (0o644, 0o645):  # Git needs the owner-execute bit
+        (directory / "run.sh").chmod(mode)
+        assert lock_issues(tmp_path) == [
+            "demo: vendored file mode differs from the lock: run.sh"
+        ]
+    (directory / "run.sh").chmod(0o000)
+    assert lock_issues(tmp_path)[0].startswith("demo: vendored file unreadable: run.sh")
+    (directory / "run.sh").chmod(0o755)
 
 
 @pytest.mark.parametrize("reference", ["main", "HEAD", "v1.0", "89dd7ea", None])
@@ -100,6 +104,7 @@ def test_drift_from_the_lock_is_reported(tmp_path: Path) -> None:
         {"spdx": "", "sources": [], "files": []},
         {"sources": [], "files": []},
         {"spdx": None, "sources": ["LICENSE"], "files": [{"not": "a name"}]},
+        {"sources": [], "files": ["SKILL.md"]},
     ],
 )
 def test_licence_must_be_recorded_and_vendored(
@@ -119,8 +124,25 @@ def test_malformed_or_missing_locks_are_reported_not_raised(tmp_path: Path) -> N
         (tmp_path / LOCK_FILE).write_bytes(content)
         assert lock_issues(tmp_path)
     write_vendored(tmp_path)
+    edit_lock(tmp_path, executable=[{"not": "a path"}])
+    assert lock_issues(tmp_path) == ["demo: executable must list vendored files"]
     edit_lock(tmp_path, files={"SKILL.md": "not-a-digest"})
     assert lock_issues(tmp_path) == ["demo: files must map vendored paths to SHA-256"]
+
+
+def test_symlinked_vendored_content_is_rejected(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    directory = write_vendored(project)
+    outside = tmp_path / "outside-demo"
+    directory.rename(outside)
+    directory.symlink_to(outside, target_is_directory=True)
+    assert lock_issues(project) == ["demo: skills/external/demo must not be a symlink"]
+    directory.unlink()
+    outside.rename(directory)
+    lock = project / LOCK_FILE
+    lock.rename(tmp_path / "lock.json")
+    lock.symlink_to(tmp_path / "lock.json")
+    assert lock_issues(project) == [f"{LOCK_FILE} must not be a symlink"]
 
 
 def test_unpinned_external_skill_is_a_hard_preflight_error(tmp_path: Path) -> None:
@@ -138,3 +160,14 @@ def test_unpinned_external_skill_is_a_hard_preflight_error(tmp_path: Path) -> No
     blocked = asf(repo, "gate", "run", run_id, check=False)
     assert blocked.returncode == 2
     assert "external skill: demo: floating reference" in blocked.stderr
+
+    # Once a pin is on the base, removing it needs approval on the base.
+    edit_lock(repo, commit=COMMIT)
+    command("git", "add", "skills", cwd=repo)
+    command("git", "commit", "-qm", "pin demo", cwd=repo)
+    command("git", "push", "-q", "origin", "HEAD:master", cwd=repo)
+    command("git", "fetch", "-q", "origin", cwd=repo)
+    command("git", "rm", "-rq", "skills", cwd=repo)
+    removed = asf(repo, "gate", "run", run_id, check=False)
+    assert removed.returncode == 2
+    assert "pin demo of refs/remotes/origin/master was removed" in removed.stderr
