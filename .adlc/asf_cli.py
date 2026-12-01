@@ -18,6 +18,7 @@ from pathlib import Path
 import evidence
 import holdouts
 import landing
+import sandbox
 from adlc_config import ConfigError, load_config
 from evidence import EvidenceError
 from external_skills import (
@@ -148,6 +149,7 @@ def review_record(args: argparse.Namespace) -> int:
         {"provider": args.provider, "model": args.model, "effort": args.effort},
         Path(args.file),
         args.implementer,
+        args.kind,
     )
     print(json.dumps(entry, indent=2, sort_keys=True))
     return 0
@@ -203,6 +205,15 @@ def holdout_evaluate(args: argparse.Namespace) -> int:
     outcome = holdouts.evaluate(_root(args), Path.cwd(), args.run_id)
     print(json.dumps(outcome, indent=2, sort_keys=True))
     return 0 if outcome["passed"] else EXIT_FAILED
+
+
+def sandbox_exec(args: argparse.Namespace) -> int:
+    command = list(args.command)
+    if command[:1] == ["--"]:
+        command = command[1:]
+    return sandbox.execute(
+        _root(args), Path.cwd(), args.run_id, command, not args.no_network
+    )
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -615,6 +626,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     vendor.set_defaults(handler=skills_vendor)
 
+    sandbox_parser = commands.add_parser(
+        "sandbox", help="builder sandbox on the Linux box (bubblewrap, §6.2)"
+    )
+    sandbox_commands = sandbox_parser.add_subparsers(
+        dest="sandbox_command", required=True
+    )
+    sandbox_run = sandbox_commands.add_parser(
+        "exec", help="run a builder command sandboxed: asf sandbox exec RUN -- CMD"
+    )
+    sandbox_run.add_argument("run_id")
+    sandbox_run.add_argument("--no-network", action="store_true")
+    sandbox_run.add_argument("command", nargs=argparse.REMAINDER)
+    sandbox_run.set_defaults(handler=sandbox_exec)
+
     review = commands.add_parser("review", help="review-loop verdicts")
     review_commands = review.add_subparsers(dest="review_command", required=True)
     review_rec = review_commands.add_parser(
@@ -633,6 +658,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     review_rec.add_argument(
         "--implementer", help="implementer provider, if the run did not record one"
+    )
+    review_rec.add_argument(
+        "--kind",
+        choices=("general", "security"),
+        default="general",
+        help="security: the second, security-focused reviewer for high tier (§7)",
     )
     review_rec.set_defaults(handler=review_record)
     holdout = commands.add_parser("holdout", help="sealed holdout scenarios")

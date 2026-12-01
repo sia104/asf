@@ -1714,6 +1714,17 @@ def ensure_clean_review(manifest: dict[str, Any], project_root: Path) -> None:
         state["working_tree_fingerprint"],
     ):
         raise EvidenceError("the clean review was for a different tree; review again")
+    if reviews[-1].get("tier") == "high" and not any(
+        item.get("kind") == "security"
+        and item.get("verdict") == "clean"
+        and item["head"] == state["head"]
+        and item["working_tree_fingerprint"] == state["working_tree_fingerprint"]
+        for item in reviews
+    ):
+        raise EvidenceError(
+            "a high-tier change also needs a clean security review round (§7) for "
+            "this tree: `asf review record ... --kind security`"
+        )
 
 
 def ensure_holdouts_passed(manifest: dict[str, Any], project_root: Path) -> None:
@@ -1754,6 +1765,7 @@ def review_record(
     reviewer: dict[str, str],
     findings_path: Path,
     implementer: str | None = None,
+    kind: str = "general",
 ) -> dict[str, Any]:
     """Record one review round (§6.1 stage 4, §15.4) and take the edge it implies.
 
@@ -1803,6 +1815,7 @@ def review_record(
         entry.update(
             {
                 "round": len(reviews) + 1,
+                "kind": kind,
                 "tier": tier,
                 "cap": cap,
                 "reviewer": dict(reviewer),
