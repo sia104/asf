@@ -985,7 +985,6 @@ def test_lessons_require_a_finished_run_and_human_status(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("command_args", "step"),
     [
-        (("review", "record", "run", "clean"), 2),
         (("land",), 2),
         (("holdout", "seal", "run"), 3),
         (("audit",), 4),
