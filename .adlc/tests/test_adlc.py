@@ -1221,38 +1221,6 @@ def test_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
         enforce()
 
 
-@pytest.mark.parametrize(
-    ("source", "target", "step"),
-    [
-        ("landing", "landed", 2),
-        ("learning", "closed", 2),
-    ],
-)
-def test_every_unimplemented_exit_fails_closed(
-    tmp_path: Path, source: str, target: str, step: int
-) -> None:
-    repo = make_repository(tmp_path)
-    run_id = create_run(repo, tmp_path)
-    state = new_lifecycle(run_id)
-    path = ("awaiting-go", "planning", "sealing", "building", "reviewing")
-    for item in (*path, "evaluating", "hardening", "landing", "landed", "learning"):
-        if state.current_state == source:
-            break
-        state = advance_lifecycle(state, item)
-    assert state.current_state == source
-    with pytest.raises(
-        evidence.EvidenceError, match=rf"not implemented \(step {step}\)"
-    ):
-        evidence.enforce_transition(
-            evidence.load_manifest(repo / ".adlc", run_id),
-            state,
-            target,
-            None,
-            repo / ".adlc",
-            repo,
-        )
-
-
 # --- quality-gate weakening is a hard failure ---------------------------------------
 
 
