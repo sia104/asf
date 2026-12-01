@@ -33,7 +33,11 @@ again, then `asf run resume RUN`. Never switch to a paid API.
    `asf-test-author`, giving it the spec only. It commits the public tests and runs
    `asf holdout seal`. Then create the feature branch and run
    `asf run transition RUN building`. Mac runs are `holdout: unsealed` (§6.2), so
-   only low-tier changes can land. Escalate a high-tier change.
+   only low-tier changes can land. On the Linux box, run every builder through
+   `asf sandbox exec RUN -- ...`. Then sealed holdouts count as sealed, and a
+   high-tier change can land after it passes evaluation. For a high-tier change,
+   run `asf-threat-model` during planning and add an `asf-security-review` round.
+   Without the box, escalate a high-tier change.
 3. **Build.** For each task in DAG order, delegate a child in a worktree with
    `asf-implement`: Opus for judgment-heavy tasks, Sonnet for mechanical ones. Tasks
    that do not depend on each other may run in parallel. One task per pull request.

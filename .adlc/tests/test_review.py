@@ -126,6 +126,9 @@ def test_review_needs_fresh_gates_and_escalates_at_the_cap(tmp_path: Path) -> No
 def test_an_unsealed_high_tier_change_cannot_leave_evaluating(tmp_path: Path) -> None:
     repo, run_id = building_run(tmp_path, changed="deploy/run.sh")
     review(repo, run_id, STRONG, findings(tmp_path), "--implementer", "claude")
+    general_only = asf(repo, "run", "transition", run_id, "evaluating", check=False)
+    assert "clean security review round" in general_only.stderr
+    review(repo, run_id, STRONG, findings(tmp_path), "--kind", "security")
     asf(repo, "run", "transition", run_id, "evaluating")
     blocked = asf(repo, "run", "transition", run_id, "hardening", check=False)
     assert blocked.returncode == 2

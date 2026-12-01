@@ -21,3 +21,28 @@ and the Mac reaches it over Tailscale through a T3 Code environment link.
 
 The sealed store lives in `~/.asf/store/<project>/` on the box. Builder
 sandboxes never mount it.
+
+## Running builders in the sandbox
+
+On the box, every builder runs through `asf sandbox exec RUN -- <command>`. A
+headless agent looks like this, for example:
+
+```sh
+asf sandbox exec RUN -- claude -p "Use asf-implement for task T1 of RUN"
+```
+
+The first call marks the run `execution.sandbox`, which is allowed only before
+`building`. With sealed holdouts the run is then `holdout: sealed`, and a
+high-tier change can land after a passing `asf holdout eval`. Inside the sandbox
+the worktree is writable. The core and its evidence, `.asf/`, `.github/`, the
+spec, the acceptance tests, `CONSTITUTION.md` and `AGENTS.md` are read-only. The
+sealed store (`~/.asf/store`) and the Git, GitHub, SSH and GPG credentials are
+hidden. `asf` itself (gates, review records, land) runs outside the sandbox, as
+the parent. The tamper suite (`.adlc/tests/test_sandbox.py`) checks all of this in
+CI's `sandbox` job.
+
+Agents keep network access, because they need their APIs. Restrict egress to an
+allowlist with the host firewall (for example nftables, allowing only the
+Anthropic, OpenAI and GitHub endpoints). Use `--no-network` for builders that
+need none.
+
