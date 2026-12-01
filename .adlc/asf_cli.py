@@ -20,6 +20,7 @@ import evidence
 import governance
 import holdouts
 import landing
+import release
 import sandbox
 import tasks
 from adlc_config import ConfigError, load_config
@@ -303,6 +304,16 @@ def lesson_recurring(args: argparse.Namespace) -> int:
             group["proposal"] = str(path.relative_to(Path.cwd()))
     print(json.dumps(groups, indent=2, sort_keys=True))
     return 0
+
+
+def release_status(args: argparse.Namespace) -> int:
+    try:
+        base = args.base or f"origin/{load_config(_root(args)).base_branch}"
+    except ConfigError as error:
+        raise EvidenceError(str(error)) from error
+    report = release.status(_root(args), Path.cwd(), base)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["releasable"] else EXIT_FAILED
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -859,6 +870,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit_parser.add_argument("--base", help="default: origin/<base branch>")
     audit_parser.set_defaults(handler=audit)
+    release_parser = commands.add_parser("release", help="release mode facts (§6.5)")
+    release_commands = release_parser.add_subparsers(
+        dest="release_command", required=True
+    )
+    release_state = release_commands.add_parser(
+        "status", help="last tag, changes since, audit and open runs"
+    )
+    release_state.add_argument("--base", help="default: origin/<base branch>")
+    release_state.set_defaults(handler=release_status)
     keys = commands.add_parser("keys", help="attestation signing keys")
     key_commands = keys.add_subparsers(dest="keys_command", required=True)
     key_new = key_commands.add_parser(

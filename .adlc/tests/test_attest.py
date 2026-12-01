@@ -85,3 +85,21 @@ def test_audit_flags_merges_outside_asf_land(tmp_path: Path) -> None:
     )
     forged = json.loads(asf(repo, "audit", check=False).stdout)
     assert {"commit": landed, "reason": "signature does not verify"} in forged["gaps"]
+
+
+def test_release_status_refuses_over_an_audit_gap(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    asf(repo, "keys", "init", "--write")
+    command("git", "add", ".asf/allowed_signers", cwd=repo)
+    command("git", "commit", "-qm", "trust this host", cwd=repo)
+    command("git", "tag", "v1.0.0", cwd=repo)
+    command("git", "push", "-q", "origin", "master", cwd=repo)
+    merge(repo, "feature", attested=True)
+    clean = asf(repo, "release", "status")
+    report = json.loads(clean.stdout)
+    assert (report["last_tag"], report["audit"]["attested"]) == ("v1.0.0", 1)
+    assert report["changes"][0].endswith("Merge feature")
+    merge(repo, "sneaky", attested=False)
+    gap = asf(repo, "release", "status", check=False)
+    assert gap.returncode == 1
+    assert json.loads(gap.stdout)["releasable"] is False
