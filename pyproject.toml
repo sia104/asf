@@ -9,6 +9,7 @@ dependencies = []
 [project.scripts]
 adlc-bootstrap = "adlc_bootstrap.cli:main"
 asf = "asf.launcher:main"
+asf-skills = "asf.skills_install:main"
 
 [build-system]
 requires = ["uv_build>=0.12.19,<0.13"]

@@ -105,6 +105,23 @@ The step-2 role skills are authored once in [`skills/`](skills/):
 `asf-review`. Each one loads `CONSTITUTION.md` and uses only existing `asf`
 commands. They are installed for Claude Code and Codex by `asf-skills` (§5).
 
+### Installing skills (§5)
+
+Skills are authored once in [`skills/`](skills/): the step-2 role skills
+`asf-clarify`, `asf-plan`, `asf-implement`, `asf-debug`, `asf-verify` and
+`asf-review`, plus the pinned external skills in `skills/external/`. Install them
+for Claude Code and Codex:
+
+```bash
+uv run --frozen asf-skills check                       # validate front matter; external skills must verify
+uv run --frozen asf-skills install                     # ~/.agents/skills/<name> (copy) + ~/.claude/skills/<name> (link)
+uv run --frozen asf-skills install --project ../myapp  # also link <repo>/.agents/skills and <repo>/.claude/skills
+```
+
+The installer replaces only entries it manages: copies with its marker file, and
+links into `~/.agents/skills`. It checks every destination before it changes
+anything, so a refusal leaves the installation untouched.
+
 ### Known limitations of step 1
 
 These are accepted by the specification for interactive runs on the Mac (§6.2 and §9: tampering "can't be prevented interactively" and is made detectable by `asf audit`):
