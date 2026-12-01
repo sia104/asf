@@ -18,7 +18,9 @@ from pathlib import Path
 import evidence
 from adlc_config import ConfigError, load_config
 from evidence import EvidenceError
+from external_skills import lock_issues
 from lifecycle import STATES
+from preflight import TrustedBaseError, trusted_base_refs
 from risk import RiskError, compute_tier
 
 EXIT_ERROR = 2
@@ -140,6 +142,21 @@ def tier(args: argparse.Namespace) -> int:
         evidence.record_risk_assessment(root, Path.cwd(), args.run_id, result, snapshot)
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0
+
+
+def skills_verify(args: argparse.Namespace) -> int:
+    # The same check as preflight, including pins removed against the base.
+    try:
+        base_branch = load_config(_root(args)).base_branch
+        refs = trusted_base_refs(Path.cwd(), base_branch)
+    except (ConfigError, TrustedBaseError) as error:
+        raise EvidenceError(f"the base cannot be compared: {error}") from error
+    problems = lock_issues(Path.cwd(), refs)
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if not problems:
+        print("external skills are pinned, licensed and unmodified")
+    return EXIT_FAILED if problems else 0
 
 
 def _wrap(
@@ -339,6 +356,13 @@ def build_parser() -> argparse.ArgumentParser:
     lesson_status.add_argument("--decision-evidence", required=True)
     lesson_status.add_argument("--reason", required=True)
     lesson_status.set_defaults(handler=_wrap(evidence.lesson_status_command))
+
+    skills = commands.add_parser("skills", help="pinned external skills (§15.3)")
+    skill_commands = skills.add_subparsers(dest="skills_command", required=True)
+    verify = skill_commands.add_parser(
+        "verify", help="fail unless every external skill is pinned and unmodified"
+    )
+    verify.set_defaults(handler=skills_verify)
 
     review = commands.add_parser("review", help="review-loop verdicts")
     review_commands = review.add_subparsers(dest="review_command", required=True)

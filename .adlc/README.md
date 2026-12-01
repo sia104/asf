@@ -69,6 +69,7 @@ Typical installed structure:
 ├── adlc_config.py
 ├── asf_cli.py         # the asf command tree (only writer of run state)
 ├── constitution.py    # CONSTITUTION.md articles, rulings and weakening check
+├── external_skills.py # pinned, licensed, hash-locked external skills (§15.3)
 ├── defaults/WORKFLOW.md  # default risk-tier configuration
 ├── evidence.py        # run ledger library
 ├── human.py           # interactive human confirmation
@@ -173,7 +174,8 @@ It checks items such as:
 * evidence subsystem;
 * expected tooling;
 * quality-gate integrity;
-* constitution integrity (no base-branch article removed or changed).
+* constitution integrity (no base-branch article removed or changed);
+* external skills pinned to exact commits, licensed and unmodified.
 
 Preflight reports problems rather than silently rewriting project configuration.
 
