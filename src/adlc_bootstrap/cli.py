@@ -152,15 +152,17 @@ def _collect_plan(
             continue
 
         for candidate in sorted(source.rglob("*")):
+            child = candidate.relative_to(source)
+
+            # Excluded paths (a local .venv, caches) are never copied, so
+            # their symlinks do not matter.
+            if _excluded(child, excludes):
+                continue
+
             if candidate.is_symlink():
                 raise BootstrapError(f"managed source contains symlink: {candidate}")
 
             if not candidate.is_file():
-                continue
-
-            child = candidate.relative_to(source)
-
-            if _excluded(child, excludes):
                 continue
 
             plan.append(

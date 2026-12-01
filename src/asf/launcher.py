@@ -54,6 +54,10 @@ def find_project_root(argv: Sequence[str]) -> Path:
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["init"]:  # no project core exists yet
+        from asf.project_init import main as init_main
+
+        return init_main(arguments[1:])
     try:
         project_root = find_project_root(arguments)
     except LauncherError as error:

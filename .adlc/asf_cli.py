@@ -28,6 +28,7 @@ from external_skills import (
 from lifecycle import STATES
 from plan_check import plan_issues, requirements, spec_issues
 from preflight import TrustedBaseError, trusted_base_refs
+from project_gates import GateConfigError, add_gate, write_project_gates
 from risk import RiskError, compute_tier
 
 EXIT_ERROR = 2
@@ -164,6 +165,31 @@ def retro_record(args: argparse.Namespace) -> int:
         _root(args), args.run_id, Path(args.file) if args.file else None, args.none
     )
     print(f"{count} lessons recorded" if count else "no lessons recorded")
+    return 0
+
+
+def _named(value: str) -> tuple[str, str]:
+    name, separator, command = value.partition("=")
+    if not separator:
+        raise EvidenceError(f"expected NAME=COMMAND, got {value!r}")
+    return name.strip(), command.strip()
+
+
+def gates_init(args: argparse.Namespace) -> int:
+    try:
+        write_project_gates(Path.cwd(), [_named(item) for item in args.verify])
+    except GateConfigError as error:
+        raise EvidenceError(str(error)) from error
+    print("project gates written: .adlc/quality-gates.json, .github/workflows/adlc.yml")
+    return 0
+
+
+def gates_add(args: argparse.Namespace) -> int:
+    try:
+        add_gate(Path.cwd(), args.name, args.command, ci=not args.local_only)
+    except (GateConfigError, OSError, ValueError, KeyError) as error:
+        raise EvidenceError(f"cannot add the gate: {error}") from error
+    print(f"gate {args.name} added")
     return 0
 
 
@@ -406,6 +432,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     check.add_argument("run_id")
     check.set_defaults(handler=gate_check)
+
+    gates = commands.add_parser("gates", help="the project's own quality gates (§11)")
+    gate_config = gates.add_subparsers(dest="gates_command", required=True)
+    gates_new = gate_config.add_parser(
+        "init",
+        help="replace the gates with the project's verify gates plus gitleaks and "
+        "Semgrep (a weakening against the base branch is still refused)",
+    )
+    gates_new.add_argument(
+        "--verify",
+        action="append",
+        default=[],
+        help="NAME=COMMAND run locally and in CI (repeatable)",
+    )
+    gates_new.set_defaults(handler=gates_init)
+    gates_more = gate_config.add_parser("add", help="add a required gate")
+    gates_more.add_argument("name")
+    gates_more.add_argument("command", help="one argv command line (no shell)")
+    gates_more.add_argument(
+        "--local-only", action="store_true", help="do not add it to CI"
+    )
+    gates_more.set_defaults(handler=gates_add)
 
     tier_parser = commands.add_parser(
         "tier", help="compute the risk tier from changed paths, labels and target"

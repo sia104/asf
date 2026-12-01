@@ -284,6 +284,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     factory_root = Path(args.factory_root).resolve()
+    if not (factory_root / "skills").is_dir():
+        print(
+            f"error: no skills/ in {factory_root}; pass --factory-root with a "
+            "checkout of https://github.com/sia104/asf",
+            file=sys.stderr,
+        )
+        return 2
     try:
         if args.command == "check":
             for skill in discover(factory_root):
