@@ -127,13 +127,7 @@ SENSITIVE_CONTENT = (
 )
 # Exits whose exit facts are produced by a later delivery step. They fail
 # closed so that nothing passes silently before the check exists.
-NOT_IMPLEMENTED_EXITS: dict[tuple[str, str], str] = {
-    ("landing", "landed"): "`asf land` is not implemented (step 2)",
-    ("learning", "closed"): (
-        "recording retrospective completion (including an explicit no-lessons "
-        "outcome) is not implemented (step 2)"
-    ),
-}
+NOT_IMPLEMENTED_EXITS: dict[tuple[str, str], str] = {}
 GOVERNANCE_CONTROLS: dict[str, dict[str, str]] = {
     "feature_branch": {
         "enforcement": "technical",
@@ -1917,6 +1911,15 @@ def enforce_transition(
             ensure_unsealed_tier_allows_landing(manifest, root, project_root)
             ensure_required_gates_current(manifest, root, project_root)
             ensure_clean_review(manifest, project_root)
+        if current == "landing" and target == "landed":
+            attested = manifest.get("attestation") or {}
+            if attested.get("head") != git_head(project_root):
+                raise EvidenceError("a run lands only through `asf land`")
+        if current == "learning" and target == "closed" and "lessons" not in manifest:
+            raise EvidenceError(
+                "record the retrospective first: `asf retro record RUN --lessons FILE` "
+                "or `--none REASON`"
+            )
         if current == "sealing" and target == "building":
             # §6.2: interactive runs on the Mac cannot seal holdouts; they are
             # tagged unsealed and land only at the low tier.

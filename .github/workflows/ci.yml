@@ -63,7 +63,7 @@ jobs:
         run: |
           uv run --frozen asf --help
           set +e
-          uv run --frozen asf land
+          uv run --frozen asf audit
           code=$?
           set -e
           test "$code" -eq 3

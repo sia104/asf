@@ -985,12 +985,10 @@ def test_lessons_require_a_finished_run_and_human_status(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("command_args", "step"),
     [
-        (("land",), 2),
         (("holdout", "seal", "run"), 3),
         (("audit",), 4),
         (("eval",), 7),
         (("audit", "--run-id", "R"), 4),
-        (("land", "--merge"), 2),
         (("--project-root", ".", "eval", "--all"), 7),
     ],
 )
@@ -1221,38 +1219,6 @@ def test_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
     (repo / "new-file.txt").write_text("untracked change\n", encoding="utf-8")
     with pytest.raises(evidence.EvidenceError, match="stale"):
         enforce()
-
-
-@pytest.mark.parametrize(
-    ("source", "target", "step"),
-    [
-        ("landing", "landed", 2),
-        ("learning", "closed", 2),
-    ],
-)
-def test_every_unimplemented_exit_fails_closed(
-    tmp_path: Path, source: str, target: str, step: int
-) -> None:
-    repo = make_repository(tmp_path)
-    run_id = create_run(repo, tmp_path)
-    state = new_lifecycle(run_id)
-    path = ("awaiting-go", "planning", "sealing", "building", "reviewing")
-    for item in (*path, "evaluating", "hardening", "landing", "landed", "learning"):
-        if state.current_state == source:
-            break
-        state = advance_lifecycle(state, item)
-    assert state.current_state == source
-    with pytest.raises(
-        evidence.EvidenceError, match=rf"not implemented \(step {step}\)"
-    ):
-        evidence.enforce_transition(
-            evidence.load_manifest(repo / ".adlc", run_id),
-            state,
-            target,
-            None,
-            repo / ".adlc",
-            repo,
-        )
 
 
 # --- quality-gate weakening is a hard failure ---------------------------------------
