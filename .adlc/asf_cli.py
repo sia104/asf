@@ -79,8 +79,18 @@ def run_transition(args: argparse.Namespace) -> int:
 
 
 def run_resume(args: argparse.Namespace) -> int:
-    lifecycle = evidence.resume_run(_root(args), Path.cwd(), args.run_id, args.reason)
+    lifecycle = evidence.resume_run(
+        _root(args), Path.cwd(), args.run_id, args.reason, args.article
+    )
     print(json.dumps(lifecycle, indent=2, sort_keys=True))
+    return 0
+
+
+def ruling_record(args: argparse.Namespace) -> int:
+    evidence.ruling_record(
+        _root(args), Path.cwd(), args.run_id, args.article, args.summary, args.evidence
+    )
+    print("ruling recorded")
     return 0
 
 
@@ -203,7 +213,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     resume.add_argument("run_id")
     resume.add_argument("--reason")
+    resume.add_argument(
+        "--article", help="constitution article the ruling relies on (escalated)"
+    )
     resume.set_defaults(handler=run_resume)
+
+    ruling = commands.add_parser("ruling", help="rulings made under P4")
+    ruling_commands = ruling.add_subparsers(dest="ruling_command", required=True)
+    ruling_rec = ruling_commands.add_parser(
+        "record", help="log a ruling; it must cite a constitution article"
+    )
+    ruling_rec.add_argument("run_id")
+    ruling_rec.add_argument("--article", required=True, help="article ID, e.g. A4")
+    ruling_rec.add_argument("--summary", required=True)
+    ruling_rec.add_argument("--evidence", action="append", default=[])
+    ruling_rec.set_defaults(handler=ruling_record)
 
     spec = commands.add_parser("spec", help="specification facts")
     spec_commands = spec.add_subparsers(dest="spec_command", required=True)
