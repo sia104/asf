@@ -12,7 +12,7 @@ do not begin implementation on the protected or base branch
 existing deterministic quality gates must not be weakened, removed, bypassed, or made less strict without explicit human approval
 deterministic quality-gate results must come from executed deterministic checks, not unverified agent assertions
 critical development gates must state whether they are procedural/human-controlled or technically enforced
-CI must pass before merge; this is currently a procedural human gate
-humans control merge; this is currently a procedural human gate
-technical enforcement may be added later when platform/repository settings allow it
+CI must pass before merge; this is technically enforced by branch protection (`asf github protect`) and by `asf land`, which requires green CI on the head
+humans control merge; `asf land` merges only after the human confirms at their terminal, and branch protection requires a pull request; this is procedural until builders run sandboxed
+technical enforcement replaces a procedural gate only where the platform allows it and a human approved it (§10, A18)
 reusable failures may later become tests, evals, playbooks, or rules

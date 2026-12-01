@@ -301,6 +301,23 @@ def benchmark(work: Path) -> dict[str, object]:
 
     # Stages 6-7: harden (the required gates) and land through the PR.
     asf(env, project, "run", "transition", run_id, "hardening")
+    readme = work / "readme.log"
+    readme.write_text("README: setup none, run `python3 wc.py`, verify passed\n")
+    asf(
+        env,
+        project,
+        "readme",
+        "record",
+        run_id,
+        "--provider",
+        "codex",
+        "--model",
+        "gpt-6.2-sol",
+        "--result",
+        "pass",
+        "--log",
+        str(readme),
+    )
     asf(env, project, "run", "transition", run_id, "landing")
     run(env, project, "git", "push", "-q", "-u", "origin", FEATURE)
     asf_as_human(env, project, "land", run_id)

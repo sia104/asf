@@ -54,6 +54,11 @@
       "name": "sast-semgrep",
       "command": "semgrep scan --config p/default --error --metrics=off --disable-version-check --quiet --exclude=skills/external/impeccable/scripts/live-browser.js --exclude=skills/external/impeccable/scripts/live-browser-ignores.js --exclude=skills/external/impeccable/scripts/modern-screenshot.umd.js .",
       "execution_mode": "argv"
+    },
+    {
+      "name": "deps-osv",
+      "command": "osv-scanner scan source --allow-no-lockfiles -r .",
+      "execution_mode": "argv"
     }
   ],
   "required_fragments": {

@@ -3,8 +3,8 @@
 ## Prerequisites (once)
 
 - macOS or Linux, with `git`, [`uv`](https://docs.astral.sh/uv/), the GitHub CLI
-  `gh` (signed in: `gh auth login`), `gitleaks` and `semgrep`
-  (`brew install uv gh gitleaks semgrep`).
+  `gh` (signed in: `gh auth login`), `gitleaks`, `semgrep` and `osv-scanner`
+  (`brew install uv gh gitleaks semgrep osv-scanner`).
 - Claude Code (the builder) and Codex (the cross-family reviewer), both signed in.
 
 ```sh
@@ -21,6 +21,7 @@ cd my-app
 asf keys init --write          # this host signs attestations; trusted via .asf/allowed_signers
 git add -A && git commit -m "Install ASF"
 gh repo create my-app --private --source . --push
+asf github protect     # PRs and green CI required on main (A20; needs a public repo or GitHub Pro)
 ```
 
 `--verify NAME=COMMAND` is the product's verify gate. It runs locally through

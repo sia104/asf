@@ -97,6 +97,9 @@ Verify with the commands in [ADLC verification](#adlc-verification) and
 | `asf sandbox exec RUN -- CMD` | runs a builder under bubblewrap on Linux: protected paths are read-only, and the sealed store and credentials are hidden (§6.2). |
 | `asf keys init [--write]` | creates this host's SSH signing key (`~/.asf/keys/attest`) and prints its line for `.asf/allowed_signers` (with `--write`, appends it; land that file through a PR) |
 | `asf audit [--base REF]` | every merge on the base since `.asf/allowed_signers` was added carries a signed attestation of its merged head (a git note in `refs/notes/asf-attestations`, written by `asf land`). It reports merges made outside `asf land`, direct pushes and forged notes (AC3 e, AC8), and exits 1 on any gap. |
+| `asf readme record RUN --provider P --model M --result pass\|fail --log F` | the README test (A12): a fresh agent from another family followed only the README. `hardening → landing` needs a pass for this tree, and at the high tier a `mutation*` gate. |
+| `asf github protect [--check JOB]` | branch protection on the base: PRs and the workflow jobs required, no force-push or deletion, admins included (A20) |
+| `asf lesson recurring [--min 3] [--propose] [--open-pr]` | lessons whose suggestion recurs across runs; proposals become draft PRs (§15.6) |
 | `asf eval` | exit 3: not implemented (step 7) |
 
 ### Guarantees

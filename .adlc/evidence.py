@@ -149,8 +149,14 @@ GOVERNANCE_CONTROLS: dict[str, dict[str, str]] = {
         "enforcement": "procedural",
         "note": "interactive /dev/tty challenge; sandboxing arrives in step 3",
     },
-    "ci_before_merge": {"enforcement": "procedural", "note": "AGENTS.md"},
-    "human_merge": {"enforcement": "procedural", "note": "AGENTS.md"},
+    "ci_before_merge": {
+        "enforcement": "technical",
+        "note": "branch protection (asf github protect) and asf land require green CI",
+    },
+    "human_merge": {
+        "enforcement": "procedural",
+        "note": "asf land asks the human at their terminal; sandboxing makes it hold",
+    },
 }
 
 
@@ -1772,6 +1778,32 @@ def ensure_clean_review(manifest: dict[str, Any], project_root: Path) -> None:
         )
 
 
+def ensure_hardened(manifest: dict[str, Any], root: Path, project_root: Path) -> None:
+    """The README test passed for this tree; high tier also gates mutations."""
+    tests = manifest.get("readme_tests") or []
+    state = repository_state(project_root)
+    if (
+        not tests
+        or not tests[-1]["passed"]
+        or (
+            tests[-1]["head"],
+            tests[-1]["working_tree_fingerprint"],
+        )
+        != (state["head"], state["working_tree_fingerprint"])
+    ):
+        raise EvidenceError(
+            "a fresh agent must follow the README to a running product for this "
+            "tree (A12): `asf readme record RUN ...`"
+        )
+    tier = current_tier(root, project_root, manifest["git"]["base_branch"])
+    names = [gate["name"] for gate in quality_gate_definitions(root)]
+    if tier == "high" and not any(name.startswith("mutation") for name in names):
+        raise EvidenceError(
+            "a high-tier change needs a mutation-testing gate: "
+            '`asf gates add mutation "COMMAND"`'
+        )
+
+
 def ensure_holdouts_passed(manifest: dict[str, Any], project_root: Path) -> None:
     """When holdouts were sealed, the latest evaluation passed for this tree."""
     if not manifest.get("holdouts"):
@@ -1994,9 +2026,10 @@ def enforce_transition(
             ensure_holdouts_passed(manifest, project_root)
             ensure_unsealed_tier_allows_landing(manifest, root, project_root)
         if current == "hardening" and target == "landing":
-            # Harden scans are the required gates (gitleaks and Semgrep where
-            # configured); the README test is procedural until step 4 (A12).
+            # Harden scans are required gates (gitleaks, Semgrep, osv-scanner and,
+            # at the high tier, mutation testing); the README test is recorded.
             ensure_unsealed_tier_allows_landing(manifest, root, project_root)
+            ensure_hardened(manifest, root, project_root)
             ensure_required_gates_current(manifest, root, project_root)
             ensure_clean_review(manifest, project_root)
         if current == "landing" and target == "landed":

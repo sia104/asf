@@ -65,16 +65,21 @@ again, then `asf run resume RUN`. Never switch to a paid API.
    browser) against every REQ. Attach what you observed with
    `asf evidence attach RUN observations FILE` (A3). Failures go back to building
    as behaviour-only bug reports.
-6. **Harden.** `asf run transition RUN hardening`, then `landing`. The required
-   gates include gitleaks and Semgrep where configured. Check that the README
-   covers setup, run and verify (A12).
+6. **Harden.** `asf run transition RUN hardening`. The required gates include
+   gitleaks, Semgrep and osv-scanner. A high-tier change also needs a mutation
+   gate (`asf gates add mutation "..."`). For UI work, run Impeccable's `detect`
+   and `audit`. Delegate a fresh child from another family that follows **only the
+   README** to a running product, then record its result with
+   `asf readme record RUN --provider P --model M --result pass|fail --log FILE`.
+   After that, `asf run transition RUN landing`.
 7. **Land.** Push the feature branch, open the pull request with the follow-ups,
    and wait for CI. Then ask the human to run `asf land RUN` at their terminal. It
    re-checks everything, attests, and merges only after they confirm.
 8. **Learn.** `asf run transition RUN learning`. Write the lessons (failure, root
    cause, fix, and a suggested rule, test, eval or playbook) and record them with
    `asf retro record RUN --lessons FILE` (or `--none REASON`). Then
-   `asf run transition RUN closed`.
+   `asf run transition RUN closed`. `asf lesson recurring --propose --open-pr`
+   turns a lesson that recurs in 3 runs into a draft PR for the human.
 
 ## Stop only for (A5)
 
