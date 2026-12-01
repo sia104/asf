@@ -87,7 +87,8 @@ Verify with the commands in [ADLC verification](#adlc-verification) and
 | `asf gate run RUN [NAME...]` / `asf gate check RUN` | executes required gates; checks they passed for this exact `HEAD` and tree |
 | `asf tier [--label L] [--run-id RUN]` | computes the risk tier (§7) |
 | `asf evidence ...`, `asf lesson ...` | evidence attachment and candidate lessons |
-| `asf review record`, `asf land` | exit 3: not implemented (step 2) |
+| `asf review record RUN --provider P --model M --effort E --findings F` | records a review round (§15.4): the gates must be fresh and green, and the reviewer must be from another model family. P0/P1 findings return the run to `building`. Only the strong reviewer can declare it clean, and hitting the round cap escalates. `reviewing → evaluating` needs a clean round for the current tree, and an unsealed run (§6.2) passes `evaluating → hardening → landing` only at the low tier. |
+| `asf land` | exit 3: not implemented (step 2) |
 | `asf holdout seal` / `asf audit` / `asf eval` | exit 3: not implemented (step 3 / 4 / 7) |
 
 ### Guarantees

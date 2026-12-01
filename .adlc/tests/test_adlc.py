@@ -1227,9 +1227,6 @@ def test_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("source", "target", "step"),
     [
-        ("reviewing", "evaluating", 2),
-        ("evaluating", "hardening", 3),
-        ("hardening", "landing", 4),
         ("landing", "landed", 2),
         ("learning", "closed", 2),
     ],

@@ -71,8 +71,14 @@ from preflight import (
     trusted_base_refs,
 )
 from preflight import quality_gate_issues as preflight_quality_gate_issues
-from risk import RiskError, base_published_on_origin
-from workflow_config import WorkflowConfigError, change_size, effective_cost_controls
+from review_rules import ReviewError, family, read_findings, verdict
+from risk import RiskError, base_published_on_origin, compute_tier
+from workflow_config import (
+    CostControls,
+    WorkflowConfigError,
+    change_size,
+    effective_cost_controls,
+)
 
 SCHEMA_VERSION = "2.0"
 EVENT_SCHEMA_VERSION = "1.0"
@@ -122,16 +128,6 @@ SENSITIVE_CONTENT = (
 # Exits whose exit facts are produced by a later delivery step. They fail
 # closed so that nothing passes silently before the check exists.
 NOT_IMPLEMENTED_EXITS: dict[tuple[str, str], str] = {
-    ("reviewing", "evaluating"): (
-        "a clean fresh cross-family review round recorded by `asf review record` "
-        "is required; review recording is not implemented (step 2)"
-    ),
-    ("evaluating", "hardening"): (
-        "sealed holdout evaluation is not implemented (step 3)"
-    ),
-    ("hardening", "landing"): (
-        "harden scans and the README test are not implemented (step 4)"
-    ),
     ("landing", "landed"): "`asf land` is not implemented (step 2)",
     ("learning", "closed"): (
         "recording retrospective completion (including an explicit no-lessons "
@@ -1693,6 +1689,145 @@ def specification_matches(
     return dict(specification)
 
 
+def current_controls(project_root: Path, base_branch: str) -> CostControls:
+    try:
+        refs = trusted_base_refs(project_root, base_branch)
+        return effective_cost_controls(project_root, refs)
+    except (TrustedBaseError, WorkflowConfigError, RiskError) as error:
+        raise EvidenceError(f"the cost controls cannot be read: {error}") from error
+
+
+def current_tier(root: Path, project_root: Path, base_branch: str) -> str:
+    try:
+        visibility = load_config(root).repository_visibility
+        assessment, _ = compute_tier(project_root, base_branch, visibility)
+    except (ConfigError, RiskError) as error:
+        raise EvidenceError(f"the risk tier cannot be computed: {error}") from error
+    return assessment.tier
+
+
+def ensure_clean_review(manifest: dict[str, Any], project_root: Path) -> None:
+    """The latest review round is clean, by the strong reviewer, for this tree."""
+    reviews = manifest.get("reviews", [])
+    if not reviews or reviews[-1].get("verdict") != "clean":
+        raise EvidenceError(
+            "a clean review round by the strong reviewer is required; record it "
+            "with `asf review record`"
+        )
+    state = repository_state(project_root)
+    if (reviews[-1]["head"], reviews[-1]["working_tree_fingerprint"]) != (
+        state["head"],
+        state["working_tree_fingerprint"],
+    ):
+        raise EvidenceError("the clean review was for a different tree; review again")
+
+
+def ensure_unsealed_tier_allows_landing(
+    manifest: dict[str, Any], root: Path, project_root: Path
+) -> None:
+    """§6.2: an unsealed run lands only at the low tier."""
+    if manifest.get("holdout") == "sealed":
+        return
+    tier = current_tier(root, project_root, manifest["git"]["base_branch"])
+    if tier != "low":
+        raise EvidenceError(
+            f"this {tier}-tier change has unsealed holdouts; it needs sealed holdout "
+            "evaluation on the Linux box, which is not implemented (step 3)"
+        )
+
+
+def review_record(
+    root: Path,
+    project_root: Path,
+    run_id: str,
+    reviewer: dict[str, str],
+    findings_path: Path,
+    implementer: str | None = None,
+) -> dict[str, Any]:
+    """Record one review round (§6.1 stage 4, §15.4) and take the edge it implies.
+
+    A blocking round sends the run back to building; a round that reaches the
+    cap without a clean verdict escalates. Only a round by the strong reviewer
+    can declare the change clean.
+    """
+    try:
+        findings = read_findings(findings_path)
+    except ReviewError as error:
+        raise EvidenceError(str(error)) from error
+    for item in findings:
+        reject_sensitive_text(item["title"], "finding title")
+    base_branch = load_run(root, run_id)["git"]["base_branch"]
+    controls = current_controls(project_root, base_branch)
+    tier = current_tier(root, project_root, base_branch)
+    strong = vars(controls.reviewers["strong"])
+    snapshot = repository_state(project_root)
+    entry: dict[str, Any] = {}
+
+    def record(manifest: dict[str, Any]) -> None:
+        state = require_open_run(manifest)
+        if state.current_state != "reviewing":
+            raise EvidenceError("a review can only be recorded while reviewing")
+        # §15.4: review never starts on missing, stale or red gates.
+        ensure_required_gates_current(manifest, root, project_root)
+        builder = manifest.get("implementer") or manifest["context"].get("harness")
+        builder = builder or implementer
+        if not builder:
+            raise EvidenceError("the implementer is unknown; pass --implementer")
+        if implementer and family(implementer) != family(builder):
+            raise EvidenceError(f"this run's implementer is {builder}")
+        if family(reviewer["provider"]) == family(builder):
+            raise EvidenceError(
+                "builder is not judge (A2): the reviewer must come from a different "
+                f"model family than the implementer ({builder})"
+            )
+        reviews = manifest.setdefault("reviews", [])
+        cap = controls.rounds[tier]
+        if len(reviews) >= cap:
+            raise EvidenceError(f"the {tier}-tier cap of {cap} rounds is used up")
+        outcome = verdict(findings, controls.blocking_severities, reviewer, strong)
+        blocking = [
+            i for i in findings if i["severity"] in controls.blocking_severities
+        ]
+        manifest["implementer"] = builder
+        entry.update(
+            {
+                "round": len(reviews) + 1,
+                "tier": tier,
+                "cap": cap,
+                "reviewer": dict(reviewer),
+                "verdict": outcome,
+                "findings": blocking,
+                "follow_ups": [i for i in findings if i not in blocking],
+                "head": snapshot["head"],
+                "working_tree_fingerprint": snapshot["working_tree_fingerprint"],
+                "recorded_at": utc_now(),
+            }
+        )
+        reviews.append(entry)
+
+    if repository_state(project_root) != snapshot:
+        raise EvidenceError("the repository changed while the review was checked")
+    update_manifest(root, run_id, record, event_type="review.recorded")
+    if entry["verdict"] != "clean" and entry["round"] >= entry["cap"]:
+        transition_run(
+            root,
+            project_root,
+            run_id,
+            ESCALATED,
+            f"review round cap {entry['cap']} reached without a clean strong round "
+            "(A6)",
+        )
+    elif entry["verdict"] == "blocking":
+        transition_run(
+            root,
+            project_root,
+            run_id,
+            "building",
+            f"review round {entry['round']} found P0/P1 findings",
+        )
+    return entry
+
+
 def checked_plan(project_root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
     """The plan beside the frozen spec, which must pass `asf plan check`."""
     specification = specification_matches(project_root, manifest)
@@ -1772,6 +1907,16 @@ def enforce_transition(
                 )
         if current == "planning" and target == "sealing":
             manifest["plan"] = checked_plan(project_root, manifest)
+        if current == "reviewing" and target == "evaluating":
+            ensure_clean_review(manifest, project_root)
+        if current == "evaluating" and target == "hardening":
+            ensure_unsealed_tier_allows_landing(manifest, root, project_root)
+        if current == "hardening" and target == "landing":
+            # Harden scans are the required gates (gitleaks and Semgrep where
+            # configured); the README test is procedural until step 4 (A12).
+            ensure_unsealed_tier_allows_landing(manifest, root, project_root)
+            ensure_required_gates_current(manifest, root, project_root)
+            ensure_clean_review(manifest, project_root)
         if current == "sealing" and target == "building":
             # §6.2: interactive runs on the Mac cannot seal holdouts; they are
             # tagged unsealed and land only at the low tier.
