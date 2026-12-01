@@ -5,7 +5,10 @@ upstream commit, and their licence is copied beside them. ``skills/external.lock
 records the repository, the 40-character commit SHA, the licence, the SHA-256
 of every vendored file and which files are executable. A floating reference (a
 branch, a tag, a short SHA), a missing licence or a vendored file that differs
-from the lock is a preflight error. Content is read from the pinned Git tree,
+from the lock is a preflight error. An upstream skill with no licence file may be
+vendored with the author's written permission instead: the licence is then a
+``LicenseRef-`` identifier and the permission is recorded in a locked
+``PERMISSION.md`` beside the skill. Content is read from the pinned Git tree,
 never from a checkout, so it is the exact blob bytes and modes. An update
 re-vendors at a new SHA, so its pull request shows the upstream diff.
 """
@@ -41,6 +44,8 @@ ENTRY_KEYS = {
     "files",
     "executable",
 }
+PERMISSION_FILE = "PERMISSION.md"
+PERMISSION_LICENCE = "LicenseRef-"
 REGULAR_FILE = "100644"
 EXECUTABLE_FILE = "100755"
 
@@ -80,6 +85,12 @@ def _licence_matches(licence: object, files: dict[str, Any]) -> bool:
     if not isinstance(licence, dict):
         return False
     sources, names = licence.get("sources"), licence.get("files")
+    if sources == []:  # vendored with the author's written permission
+        return (
+            str(licence.get("spdx", "")).startswith(PERMISSION_LICENCE)
+            and names == [PERMISSION_FILE]
+            and PERMISSION_FILE in files
+        )
     return (
         isinstance(sources, list)
         and isinstance(names, list)
@@ -366,7 +377,11 @@ def _check_repository(repository: str) -> None:
 
 
 def upstream_files(
-    repository: str, commit: str, source_path: str, licence_sources: list[str]
+    repository: str,
+    commit: str,
+    source_path: str,
+    licence_sources: list[str],
+    permission: bytes | None = None,
 ) -> tuple[Blobs, list[str]]:
     """The exact blobs and modes to vendor from ``repository`` at ``commit``.
 
@@ -381,8 +396,10 @@ def upstream_files(
     _check_repository(repository)
     source_path = _relative(source_path, "source path").rstrip("/")
     sources = [_relative(item, "licence path") for item in licence_sources]
-    if not sources:
-        raise ExternalSkillError("a licence file is required")
+    if bool(sources) == (permission is not None):
+        raise ExternalSkillError(
+            "give the upstream licence file, or a permission file if it has none"
+        )
     with tempfile.TemporaryDirectory(prefix="asf-vendor-") as temporary:
         bare = Path(temporary)
         _git(bare, "init", "-q", "--bare")
@@ -429,6 +446,11 @@ def upstream_files(
             mode, kind, obj, _ = entries[0]
             content, _ = _blob(bare, mode, kind, obj, item)
             files[name] = (content, False)
+        if permission is not None:
+            if PERMISSION_FILE.casefold() in taken:
+                raise ExternalSkillError(f"upstream already has {PERMISSION_FILE}")
+            files[PERMISSION_FILE] = (permission, False)
+            names = [PERMISSION_FILE]
     # Every path prefix, so `Guide/a` and `guide/b` (one directory on a
     # case-insensitive disk) and file-versus-directory clashes are caught.
     seen: dict[str, str] = {}
@@ -487,6 +509,7 @@ def vendor_skill(
     source_path: str,
     spdx: str,
     license_paths: list[str],
+    permission_file: Path | None = None,
 ) -> dict[str, Any]:
     """Vendor ``source_path`` and the licence files of ``repository`` at ``commit``.
 
@@ -498,11 +521,20 @@ def vendor_skill(
         raise ExternalSkillError(f"invalid skill name: {name!r}")
     if not SPDX.fullmatch(spdx):
         raise ExternalSkillError("the licence must be an SPDX identifier")
+    permission = None
+    if permission_file is not None:
+        if not spdx.startswith(PERMISSION_LICENCE):
+            raise ExternalSkillError(
+                f"a skill vendored by permission needs a {PERMISSION_LICENCE}* licence"
+            )
+        permission = permission_file.read_bytes()
+        if not permission.strip():
+            raise ExternalSkillError("the permission file is empty")
     for relative in ("skills", VENDOR_ROOT, f"{VENDOR_ROOT}/{name}", LOCK_FILE):
         if (project_root / relative).is_symlink():
             raise ExternalSkillError(f"{relative} must not be a symlink")
     files, licence_names = upstream_files(
-        repository, commit, source_path, license_paths
+        repository, commit, source_path, license_paths, permission
     )
     entry = {
         "name": name,
@@ -587,19 +619,26 @@ def upstream_issues(project_root: Path, refs: Sequence[str] = ()) -> list[str]:
     lock = load_lock(project_root)
     for entry in lock["skills"] if lock else []:
         name = entry["name"]
+        directory = project_root / VENDOR_ROOT / name
+        # The permission file is the factory's own record, locked by hash.
+        permission = (
+            (directory / PERMISSION_FILE).read_bytes()
+            if not entry["license"]["sources"]
+            else None
+        )
         try:
             expected, licence_names = upstream_files(
                 entry["repository"],
                 entry["commit"],
                 entry["source_path"],
                 entry["license"]["sources"],
+                permission,
             )
         except ExternalSkillError as error:
             problems.append(f"{name}: {error}")
             continue
         if entry["license"]["files"] != licence_names:
             problems.append(f"{name}: locked licence files differ from upstream")
-        directory = project_root / VENDOR_ROOT / name
         for relative in sorted(set(expected) | set(entry["files"])):
             path = directory / relative
             if relative not in expected:

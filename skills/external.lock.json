@@ -2,6 +2,38 @@
   "schema_version": "1.0",
   "skills": [
     {
+      "commit": "2b11ad44d295d6af3687c6b062474a50493fe41e",
+      "executable": [],
+      "files": {
+        "PERMISSION.md": "8bc2fb6aaf83b79862d6acd2162922c896bd45c48a884f34251e9eb8a8b84d96",
+        "SKILL.md": "03ac3a6fb8ab5153076d26767b375e76af9c87f656bdd88231d8ba3add5de4d0",
+        "agents/openai.yaml": "4ecb74c01dd20a4a59b8fd08dd3aa2604a4043250e02850ed03a3f3e007e28ca",
+        "assets/icon.svg": "8936b24f674a1250d999e2c2b5901374fb4240426f32bd1ae340c352a90d617d",
+        "references/agent-readiness.md": "8e87ac5568fafef4a2ec5b9c92cd500450ea6235de3d9fb4f20214ba98bf018d",
+        "references/audit.md": "0ef7b3fbc99bb528044dc21228dc55b10cf5b1c279d42e69e29a0a0bfdc5fd4e",
+        "references/boundaries.md": "cb0c906c01e8409e5f55f28ea775fbc1caeaecc62852842d0fbb1b2b18b2de64",
+        "references/design.md": "4f0eb60bc373919d2e166f499726b53b18ebadf03ddd0d98af3bcb03f3c5a3c4",
+        "references/numerical.md": "759538779b33e3f97a2d78db3206b92811860c43cb6ed11ffb304871d73a09d1",
+        "references/python.md": "fb20381d67ebdd5e1e595ee9b66c8c485af589adcc76e056f28add58a50c55bf",
+        "references/react.md": "9518782500386b3f61ec510b48fb936d8d6ce90a2c81f8afdc696603e544b1f4",
+        "references/rust.md": "36e97446919ed19f90e52205f3441996d81028a03e3c4af672acb5f98799d3fe",
+        "references/state.md": "bb57698eb6842645c8e1259ddc7438585923ee7f4a9c8fe2db98b224f5993666",
+        "references/swift.md": "77e755cb4c6fa9ac7f3d06823d25a55da73c92b7bfc514b7801031e0facce429",
+        "references/testing.md": "a7b58417f67396f0195a7ec3d07188003d64637e5b3693f8618860412fabe4b3",
+        "references/typescript.md": "85df2995226152c00dd24cd8419277acb5644813344c5f6d75c221cc84f6ed49"
+      },
+      "license": {
+        "files": [
+          "PERMISSION.md"
+        ],
+        "sources": [],
+        "spdx": "LicenseRef-author-permission"
+      },
+      "name": "good-engineering",
+      "repository": "https://github.com/tristanmanchester/agent-skills",
+      "source_path": "good-engineering"
+    },
+    {
       "commit": "89dd7ea1627fa5a68fc528212293fa9e46ee8972",
       "executable": [
         "scripts/impeccable"

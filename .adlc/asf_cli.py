@@ -178,6 +178,7 @@ def skills_vendor(args: argparse.Namespace) -> int:
             args.source_path,
             args.license,
             args.license_file,
+            Path(args.permission_file) if args.permission_file else None,
         )
     except ExternalSkillError as error:
         raise EvidenceError(str(error)) from error
@@ -469,8 +470,13 @@ def build_parser() -> argparse.ArgumentParser:
     vendor.add_argument(
         "--license-file",
         action="append",
-        required=True,
+        default=[],
         help="upstream licence file (repeat for NOTICE files)",
+    )
+    vendor.add_argument(
+        "--permission-file",
+        help="the author's written permission, if upstream has no licence file "
+        "(needs a LicenseRef-* licence)",
     )
     vendor.set_defaults(handler=skills_vendor)
 
@@ -527,7 +533,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return EXIT_ERROR
     invocation = Path.cwd()
-    for name in ("request_file", "file", "path"):
+    for name in ("request_file", "file", "path", "permission_file"):
         value = getattr(args, name, None)
         if isinstance(value, str) and not Path(value).is_absolute():
             # Input files are relative to where asf was invoked, not the root.

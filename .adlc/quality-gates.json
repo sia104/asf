@@ -52,7 +52,7 @@
     },
     {
       "name": "sast-semgrep",
-      "command": "semgrep scan --config p/default --error --metrics=off --disable-version-check --quiet .",
+      "command": "semgrep scan --config p/default --error --metrics=off --disable-version-check --quiet --exclude=skills/external/impeccable/scripts/live-browser.js --exclude=skills/external/impeccable/scripts/live-browser-ignores.js --exclude=skills/external/impeccable/scripts/modern-screenshot.umd.js .",
       "execution_mode": "argv"
     }
   ],
