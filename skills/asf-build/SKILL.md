@@ -38,9 +38,16 @@ again, then `asf run resume RUN`. Never switch to a paid API.
    high-tier change can land after it passes evaluation. For a high-tier change,
    run `asf-threat-model` during planning and add an `asf-security-review` round.
    Without the box, escalate a high-tier change.
-3. **Build.** For each task in DAG order, delegate a child in a worktree with
-   `asf-implement`: Opus for judgment-heavy tasks, Sonnet for mechanical ones. Tasks
-   that do not depend on each other may run in parallel. One task per pull request.
+3. **Build.** `asf task next RUN` lists the tasks that are ready. For each one,
+   `asf task claim RUN T --worker NAME`, then delegate a child in a worktree with
+   `asf-implement`: Opus for judgment-heavy tasks, Sonnet for mechanical ones.
+   Ready tasks can run in parallel, because their files do not overlap. The child
+   runs `asf task start`, sends `asf task heartbeat` at least every 30 minutes, and
+   ends with `asf task done` or `asf task fail --reason`. Failures retry with
+   backoff, up to 3 attempts. After a crash or restart, run `asf task recover RUN`
+   and continue from `asf task next`. Done tasks are never handed out again. One
+   task per pull request. The bounds are 5 remediation loops and 8 active hours
+   (A6). Hitting either one means escalate.
    Finish with `asf-verify` (`asf gate run RUN`) and `asf size`. When something
    fails, use `asf-debug`. Log every decision you make alone with
    `asf ruling record RUN --article A<n> --summary "..."`.

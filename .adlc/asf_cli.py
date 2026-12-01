@@ -19,6 +19,7 @@ import evidence
 import holdouts
 import landing
 import sandbox
+import tasks
 from adlc_config import ConfigError, load_config
 from evidence import EvidenceError
 from external_skills import (
@@ -214,6 +215,32 @@ def sandbox_exec(args: argparse.Namespace) -> int:
     return sandbox.execute(
         _root(args), Path.cwd(), args.run_id, command, not args.no_network
     )
+
+
+def task_command(args: argparse.Namespace) -> int:
+    root, project_root = _root(args), Path.cwd()
+    if args.task_command in ("list", "next"):
+        manifest = evidence.load_run(root, args.run_id)
+        plan = tasks.plan_tasks(project_root, manifest)
+        value: object = (
+            tasks.states(manifest, plan)
+            if args.task_command == "list"
+            else tasks.ready(manifest, plan)
+        )
+    elif args.task_command == "recover":
+        value = tasks.recover(root, args.run_id, args.stale_minutes)
+    else:
+        value = tasks.move(
+            root,
+            project_root,
+            args.run_id,
+            args.task_id,
+            args.task_command,
+            worker=getattr(args, "worker", None),
+            reason=getattr(args, "reason", None),
+        )
+    print(json.dumps(value, indent=2, sort_keys=True))
+    return 0
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -625,6 +652,37 @@ def build_parser() -> argparse.ArgumentParser:
         "(needs a LicenseRef-* licence)",
     )
     vendor.set_defaults(handler=skills_vendor)
+
+    task = commands.add_parser("task", help="task sub-states of the plan DAG (§8)")
+    task_commands = task.add_subparsers(dest="task_command", required=True)
+    for name, text in (
+        ("list", "every task's state"),
+        ("next", "tasks ready to claim: dependencies done, no file overlap in flight"),
+    ):
+        item = task_commands.add_parser(name, help=text)
+        item.add_argument("run_id")
+        item.set_defaults(handler=task_command)
+    for name, text in (
+        ("claim", "claim a ready task"),
+        ("start", "the claimed task is running"),
+        ("heartbeat", "the task is still running"),
+        ("done", "the running task is done"),
+        ("fail", "a failed attempt; retried with backoff, then failed"),
+    ):
+        item = task_commands.add_parser(name, help=text)
+        item.add_argument("run_id")
+        item.add_argument("task_id")
+        if name == "claim":
+            item.add_argument("--worker", required=True)
+        if name == "fail":
+            item.add_argument("--reason", required=True)
+        item.set_defaults(handler=task_command)
+    recover = task_commands.add_parser(
+        "recover", help="re-queue in-flight tasks with a stale heartbeat (resume)"
+    )
+    recover.add_argument("run_id")
+    recover.add_argument("--stale-minutes", type=int, default=30)
+    recover.set_defaults(handler=task_command)
 
     sandbox_parser = commands.add_parser(
         "sandbox", help="builder sandbox on the Linux box (bubblewrap, §6.2)"

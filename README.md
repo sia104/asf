@@ -93,6 +93,8 @@ Verify with the commands in [ADLC verification](#adlc-verification) and
 | `asf land RUN` | from `landing`: re-checks the tier gates, the clean review and an unchanged, committed tree. It requires the pull request (`gh`) to be open against the base at this head with green CI, writes the attestation into the ledger, asks the human to confirm at their terminal (A14), merges with `--match-head-commit` and moves the run to `landed`. `landing → landed` is reachable only this way. |
 | `asf retro record RUN --lessons F \| --none REASON` | appends structured lessons (failure, root cause, fix, a suggested rule, test, eval or playbook) to `.adlc/evidence/lessons.jsonl` (§15.6), or records that there are none. `learning → closed` requires it. |
 | `asf holdout seal RUN --scenarios F` / `asf holdout eval RUN` | seals holdout scenarios (CLI, HTTP or metric) outside the project after checking REQ coverage, public tests naming every REQ, and the red check / runs them 3× against this tree. `evaluating → hardening` needs a passing evaluation when holdouts were sealed. |
+| `asf task list\|next\|claim\|start\|heartbeat\|done\|fail\|recover` | task sub-states of the plan DAG (§8): ready tasks have their dependencies done and no file overlap with a task in flight. Failures retry with backoff, up to 3 attempts, and stale tasks are re-queued on resume (AC4). |
+| `asf sandbox exec RUN -- CMD` | runs a builder under bubblewrap on Linux: protected paths are read-only, and the sealed store and credentials are hidden (§6.2). |
 | `asf audit` / `asf eval` | exit 3: not implemented (step 4 / 7) |
 
 ### Guarantees
