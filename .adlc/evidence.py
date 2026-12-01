@@ -661,6 +661,10 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
             and index >= citations_start
         ):
             validate_ruling_article(decision, f"human_decisions[{index}]")
+    for index, usage_value in enumerate(
+        require_list(manifest.get("usage", []), "usage")
+    ):
+        validate_usage(require_mapping(usage_value, f"usage[{index}]"), index)
     for index, ruling_value in enumerate(
         require_list(manifest.get("rulings", []), "rulings")
     ):
@@ -701,6 +705,116 @@ def validate_manifest(manifest: dict[str, Any], expected_run_id: str) -> None:
             commit = artifact.get("commit")
             if not isinstance(commit, str) or not commit:
                 raise EvidenceError(f"artifacts[{index}].commit is invalid")
+
+
+USAGE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+
+
+def validate_usage(record: dict[str, Any], index: int) -> None:
+    window = record.get("window_used")
+    turns = record.get("turns")
+    if (
+        not isinstance(record.get("role"), str)
+        or not USAGE_NAME.fullmatch(record["role"])
+        or not isinstance(record.get("provider"), str)
+        or not USAGE_NAME.fullmatch(record["provider"])
+        or isinstance(window, bool)
+        or not isinstance(window, int | float)
+        or not 0 <= window <= 1
+        or isinstance(turns, bool)
+        or not isinstance(turns, int)
+        or turns < 0
+    ):
+        raise EvidenceError(f"usage[{index}] is malformed")
+
+
+def usage_pause_at(project_root: Path, base_branch: str) -> float:
+    try:
+        refs = trusted_base_refs(project_root, base_branch)
+        return effective_cost_controls(project_root, refs).usage_pause_at
+    except (TrustedBaseError, WorkflowConfigError, RiskError) as error:
+        raise EvidenceError(f"the usage threshold cannot be read: {error}") from error
+
+
+def latest_usage(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The most recent usage record of each provider."""
+    latest: dict[str, dict[str, Any]] = {}
+    for record in manifest.get("usage", []):
+        latest[record["provider"]] = record
+    return latest
+
+
+def exhausted_providers(manifest: dict[str, Any], project_root: Path) -> list[str]:
+    pause_at = usage_pause_at(project_root, manifest["git"]["base_branch"])
+    return sorted(
+        provider
+        for provider, record in latest_usage(manifest).items()
+        if record["window_used"] >= pause_at
+    )
+
+
+def usage_record(
+    root: Path,
+    project_root: Path,
+    run_id: str,
+    role: str,
+    provider: str,
+    window_used: float,
+    turns: int,
+) -> dict[str, Any]:
+    """Record usage; at or over the threshold the run enters waiting-usage."""
+    base_branch = load_run(root, run_id)["git"]["base_branch"]
+    pause_at = usage_pause_at(project_root, base_branch)
+
+    def record(manifest: dict[str, Any]) -> None:
+        state = require_open_run(manifest)
+        entry = {
+            "role": role,
+            "provider": provider,
+            "window_used": window_used,
+            "turns": turns,
+            "state": state.current_state,
+            "recorded_at": utc_now(),
+        }
+        validate_usage(entry, len(manifest.setdefault("usage", [])))
+        manifest["usage"].append(entry)
+
+    manifest = update_manifest(root, run_id, record, event_type="usage.recorded")
+    state = manifest_lifecycle(manifest)
+    paused = window_used >= pause_at and state.current_state != WAITING_USAGE
+    if paused:
+        transition_run(
+            root,
+            project_root,
+            run_id,
+            WAITING_USAGE,
+            f"{provider} usage at {window_used:.0%} reached the {pause_at:.0%} "
+            "pause threshold (§15.4); no new agent turns",
+        )
+    return {
+        "pause_at": pause_at,
+        "paused": paused or state.current_state == WAITING_USAGE,
+    }
+
+
+def usage_status(root: Path, project_root: Path, run_id: str) -> dict[str, Any]:
+    """Whether new agent turns may start, and usage totals per role."""
+    manifest = load_run(root, run_id)
+    state = manifest_lifecycle(manifest)
+    exhausted = exhausted_providers(manifest, project_root)
+    totals: dict[str, int] = {}
+    for record in manifest.get("usage", []):
+        key = f"{record['role']}@{record['provider']}"
+        totals[key] = totals.get(key, 0) + record["turns"]
+    return {
+        "state": state.current_state,
+        "turns_allowed": state.open
+        and state.current_state != WAITING_USAGE
+        and not exhausted,
+        "exhausted_providers": exhausted,
+        "latest": latest_usage(manifest),
+        "turns_by_role": totals,
+    }
 
 
 def validate_ruling_article(ruling: dict[str, Any], label: str) -> None:
@@ -1065,6 +1179,7 @@ def create_run(args: argparse.Namespace) -> None:
         "risk_assessments": [],
         "human_decisions": [],
         "rulings": [],
+        "usage": [],
         "failures_and_interventions": [],
         "artifacts": artifacts,
     }
@@ -1609,6 +1724,14 @@ def enforce_transition(
     current = state.current_state
     resuming = current in SUSPENDED_STATES and target == state.resume_target
     if resuming:
+        if current == WAITING_USAGE:
+            exhausted = exhausted_providers(manifest, project_root)
+            if exhausted:
+                raise EvidenceError(
+                    "usage is still at or over the pause threshold for "
+                    f"{', '.join(exhausted)}; record usage after the window resets "
+                    "with `asf usage record`"
+                )
         if current == ESCALATED:
             ruling = human_decision_for_visit(manifest, "ruling", state)
             if ruling is None or ruling.get("decision") != "resume":

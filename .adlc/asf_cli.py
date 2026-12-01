@@ -197,6 +197,26 @@ def size(args: argparse.Namespace) -> int:
     return 0 if report["within_budget"] else EXIT_FAILED
 
 
+def usage_record(args: argparse.Namespace) -> int:
+    result = evidence.usage_record(
+        _root(args),
+        Path.cwd(),
+        args.run_id,
+        args.role,
+        args.provider,
+        args.window_used,
+        args.turns,
+    )
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+def usage_check(args: argparse.Namespace) -> int:
+    status = evidence.usage_status(_root(args), Path.cwd(), args.run_id)
+    print(json.dumps(status, indent=2, sort_keys=True))
+    return 0 if status["turns_allowed"] else EXIT_FAILED
+
+
 def _wrap(
     handler: Callable[[argparse.Namespace], None],
 ) -> Callable[[argparse.Namespace], int]:
@@ -319,6 +339,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tier_parser.add_argument("--run-id", help="also record the assessment in a run")
     tier_parser.set_defaults(handler=tier)
+
+    usage = commands.add_parser("usage", help="usage ledger (§15.4)")
+    usage_commands = usage.add_subparsers(dest="usage_command", required=True)
+    usage_rec = usage_commands.add_parser(
+        "record", help="record subscription usage; pauses the run at the threshold"
+    )
+    usage_rec.add_argument("run_id")
+    usage_rec.add_argument("--role", required=True)
+    usage_rec.add_argument("--provider", required=True, help="e.g. claude, codex")
+    usage_rec.add_argument(
+        "--window-used",
+        type=float,
+        required=True,
+        help="fraction of the current subscription window used, 0 to 1",
+    )
+    usage_rec.add_argument("--turns", type=int, default=0)
+    usage_rec.set_defaults(handler=usage_record)
+    usage_chk = usage_commands.add_parser(
+        "check", help="exit 0 only if new agent turns may start"
+    )
+    usage_chk.add_argument("run_id")
+    usage_chk.set_defaults(handler=usage_check)
 
     size_parser = commands.add_parser(
         "size", help="changed lines against the pull-request size budget (§15.4)"

@@ -16,7 +16,9 @@ from test_adlc import (  # noqa: E402
     command,
     create_run,
     make_repository,
+    manifest,
     seed_building_run,
+    state_of,
 )
 
 from workflow_config import (  # noqa: E402
@@ -129,3 +131,59 @@ def test_fast_scanners_are_required_gates() -> None:
     assert commands["sast-semgrep"].startswith(
         "semgrep scan --config p/default --error"
     )
+
+
+def usage(repo: Path, run_id: str, provider: str, used: str, *, check: bool = True):  # type: ignore[no-untyped-def]
+    return asf(
+        repo,
+        "usage",
+        "record",
+        run_id,
+        "--role",
+        "implementer",
+        "--provider",
+        provider,
+        "--window-used",
+        used,
+        "--turns",
+        "3",
+        check=check,
+    )
+
+
+def test_usage_ledger_pauses_at_the_threshold_and_resumes_after_reset(
+    tmp_path: Path,
+) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    usage(repo, run_id, "claude", "0.5")
+    assert asf(repo, "usage", "check", run_id).returncode == 0
+    assert state_of(repo, run_id) == "intake"
+
+    paused = json.loads(usage(repo, run_id, "codex", "0.9").stdout)
+    assert paused == {"pause_at": 0.9, "paused": True}
+    assert state_of(repo, run_id) == "waiting-usage"
+    check = asf(repo, "usage", "check", run_id, check=False)
+    assert check.returncode == 1
+    status = json.loads(check.stdout)
+    assert status["turns_allowed"] is False
+    assert status["exhausted_providers"] == ["codex"]
+    assert status["turns_by_role"] == {"implementer@claude": 3, "implementer@codex": 3}
+
+    still = asf(repo, "run", "resume", run_id, check=False)
+    assert still.returncode == 2
+    assert "still at or over the pause threshold for codex" in still.stderr
+    usage(repo, run_id, "codex", "0.05")  # the window reset
+    asf(repo, "run", "resume", run_id)
+    assert state_of(repo, run_id) == "intake"
+    assert asf(repo, "usage", "check", run_id).returncode == 0
+
+
+def test_malformed_usage_is_refused(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    for provider, used in (("codex", "1.5"), ("codex", "-0.1"), ("Codex!", "0.1")):
+        refused = usage(repo, run_id, provider, used, check=False)
+        assert refused.returncode == 2
+        assert "malformed" in refused.stderr
+    assert manifest(repo, run_id)["usage"] == []
