@@ -1,0 +1,5 @@
+{"tasks": [
+  {"id": "T1", "title": "word count CLI", "reqs": ["REQ-1", "REQ-2", "REQ-3"],
+   "depends_on": [], "owned_files": ["wc.py", "tests/test_wc.py", "README.md"],
+   "done": ["`python3 -m unittest discover -s tests` passes", "README documents usage"]}
+]}
