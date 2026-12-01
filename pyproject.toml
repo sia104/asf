@@ -31,6 +31,8 @@ testpaths = ["tests"]
 
 [tool.ruff]
 target-version = "py312"
+# Vendored external skills are byte-identical to their pinned upstream (§15.3).
+extend-exclude = ["skills/external"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I", "UP", "B"]

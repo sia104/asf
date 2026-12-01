@@ -314,3 +314,38 @@ def test_upstream_attributes_and_case_aliases_are_refused(tmp_path: Path) -> Non
         vendor(project, url, attributed)
     with pytest.raises(ExternalSkillError, match="collide on a case-insensitive disk"):
         vendor(project, url, aliased)
+
+
+def test_a_skill_without_a_licence_file_vendors_with_written_permission(
+    tmp_path: Path,
+) -> None:
+    project = new_project(tmp_path)
+    url, commit = make_upstream(tmp_path)
+    permission = tmp_path / "permission.md"
+    permission.write_text("The author permits vendoring.\n", encoding="utf-8")
+    with pytest.raises(ExternalSkillError, match="LicenseRef"):
+        vendor_skill(project, "demo", url, commit, "skills/demo", "MIT", [], permission)
+    with pytest.raises(ExternalSkillError, match="licence file, or a permission"):
+        vendor_skill(project, "demo", url, commit, "skills/demo", "MIT", [])
+    entry = vendor_skill(
+        project,
+        "demo",
+        url,
+        commit,
+        "skills/demo",
+        "LicenseRef-author-permission",
+        [],
+        permission,
+    )
+    assert entry["license"] == {
+        "spdx": "LicenseRef-author-permission",
+        "sources": [],
+        "files": ["PERMISSION.md"],
+    }
+    assert lock_issues(project) == []
+    assert upstream_issues(project) == []
+    recorded = project / "skills" / "external" / "demo" / "PERMISSION.md"
+    recorded.write_text("Edited.\n", encoding="utf-8")
+    assert lock_issues(project) == [
+        "demo: vendored file differs from the lock: PERMISSION.md"
+    ]
