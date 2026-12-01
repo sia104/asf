@@ -98,6 +98,13 @@ Verify with the commands in [ADLC verification](#adlc-verification) and
 * **Risk tier (§7)** is computed from changed paths (committed and uncommitted), labels (which can only raise it) and target (high-risk target branches, public-repository first publish). High-risk paths are configured in [`.asf/WORKFLOW.md`](.asf/WORKFLOW.md) (TOML front matter). The bundled default is in `.adlc/defaults/WORKFLOW.md`. Patterns are the union of a non-removable floor, the base-branch config and the working-tree config, so a change cannot lower its own tier.
 * **Hermetic tests.** Every test runs with an isolated `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM=1`, no inherited `GIT_*` variables, no hooks, no signing and an unusual default branch, so host Git configuration cannot change results.
 
+### Role skills (§15.2)
+
+The step-2 role skills are authored once in [`skills/`](skills/):
+`asf-clarify`, `asf-plan`, `asf-implement`, `asf-debug`, `asf-verify` and
+`asf-review`. Each one loads `CONSTITUTION.md` and uses only existing `asf`
+commands. They are installed for Claude Code and Codex by `asf-skills` (§5).
+
 ### Known limitations of step 1
 
 These are accepted by the specification for interactive runs on the Mac (§6.2 and §9: tampering "can't be prevented interactively" and is made detectable by `asf audit`):
