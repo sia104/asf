@@ -78,6 +78,7 @@ Verify with the commands in [ADLC verification](#adlc-verification) and
 | `asf run show\|validate RUN` | state, and ledger plus evidence-hash validation |
 | `asf run transition RUN STATE [--reason R]` | takes one §8 edge; every guard checks executed facts |
 | `asf run resume RUN [--article A]` | returns from `waiting-usage` or `escalated` to the prior state (escalated needs a human ruling that cites a constitution article) |
+| `asf size [--base REF]` | changed lines (excluding lockfiles) against the §15.4 budget; exits 1 when over |
 | `asf skills verify [--upstream]` / `asf skills vendor NAME --repository URL --commit SHA --path P --license SPDX --license-file F` | checks / vendors pinned external skills (§15.3) |
 | `asf ruling record RUN --article A --summary S` | logs a P4 ruling; refused without an existing article of [`CONSTITUTION.md`](CONSTITUTION.md) |
 | `asf spec record RUN PATH` | freezes the spec path and hash during `intake` |
@@ -97,6 +98,27 @@ Verify with the commands in [ADLC verification](#adlc-verification) and
 * **Quality-gate weakening is a hard error** in preflight, `asf run new`, `asf gate run` and gate checks, compared against both the local and the `origin` base branch.
 * **Risk tier (§7)** is computed from changed paths (committed and uncommitted), labels (which can only raise it) and target (high-risk target branches, public-repository first publish). High-risk paths are configured in [`.asf/WORKFLOW.md`](.asf/WORKFLOW.md) (TOML front matter). The bundled default is in `.adlc/defaults/WORKFLOW.md`. Patterns are the union of a non-removable floor, the base-branch config and the working-tree config, so a change cannot lower its own tier.
 * **Hermetic tests.** Every test runs with an isolated `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM=1`, no inherited `GIT_*` variables, no hooks, no signing and an unusual default branch, so host Git configuration cannot change results.
+
+### Cost controls (§15.4)
+
+The `[review]` and `[usage]` tables of the WORKFLOW.md front matter
+([`.asf/WORKFLOW.md`](.asf/WORKFLOW.md), with the defaults bundled in
+`.adlc/defaults/WORKFLOW.md`) set the size budget (600 changed lines excluding
+lockfiles), the blocking severities (P0, P1), the round caps (3 low, 6 high), the
+light and strong reviewer models, and the usage pause threshold (90%). A change
+cannot loosen its own controls: the effective value is the strictest of the base
+branch (or the defaults) and the working tree.
+
+* **Size budget.** `asf size` measures from the merge base with the base branch,
+  or with `--base REF` for a stacked PR. `building → reviewing` is refused when
+  the change is over budget.
+* **Deterministic checks first.** gitleaks (history and working tree) and
+  Semgrep (`p/default`) are required quality gates, so the existing
+  `building → reviewing` guard refuses review while the verify gates or the fast
+  scanners are missing, stale or red. Install them locally (`brew install gitleaks
+  semgrep`). The gate workflow's actions are pinned to commit SHAs, and the core's
+  uv environment has a 7-day dependency cooldown (`exclude-newer`), to satisfy
+  Semgrep's supply-chain rules.
 
 ### Role skills (§15.2)
 

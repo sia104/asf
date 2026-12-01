@@ -71,6 +71,7 @@ from preflight import (
 )
 from preflight import quality_gate_issues as preflight_quality_gate_issues
 from risk import RiskError, base_published_on_origin
+from workflow_config import WorkflowConfigError, change_size, effective_cost_controls
 
 SCHEMA_VERSION = "2.0"
 EVENT_SCHEMA_VERSION = "1.0"
@@ -1385,6 +1386,33 @@ def verify_gate_execution(
         raise EvidenceError(f"quality gate {name} changed the repository it checked")
 
 
+def size_report(
+    project_root: Path, base_branch: str, base_ref: str | None = None
+) -> dict[str, Any]:
+    """The change's size against the §15.4 budget (strictest effective config)."""
+    try:
+        refs = trusted_base_refs(project_root, base_branch)
+        if not refs:
+            raise EvidenceError(f"base branch {base_branch!r} has no commit to compare")
+        controls = effective_cost_controls(project_root, refs)
+        measured_from = base_ref or next(
+            (ref for ref in refs if ref.startswith("refs/remotes/")), refs[0]
+        )
+        return change_size(project_root, measured_from, controls)
+    except (TrustedBaseError, WorkflowConfigError, RiskError) as error:
+        raise EvidenceError(f"the change size cannot be measured: {error}") from error
+
+
+def ensure_within_size_budget(project_root: Path, base_branch: str) -> None:
+    report = size_report(project_root, base_branch)
+    if not report["within_budget"]:
+        raise EvidenceError(
+            f"the change is {report['changed_lines']} changed lines, over the "
+            f"{report['budget']}-line budget (§15.4); split it into stacked pull "
+            "requests before review"
+        )
+
+
 def ensure_required_gates_current(
     manifest: dict[str, Any], root: Path, project_root: Path
 ) -> None:
@@ -1622,6 +1650,7 @@ def enforce_transition(
                 )
             ensure_evidence_local(project_root)
             ensure_required_gates_current(manifest, root, project_root)
+            ensure_within_size_budget(project_root, manifest["git"]["base_branch"])
     if target == "building":
         branch = current_branch(project_root)
         if not branch or branch == manifest["git"].get("base_branch"):

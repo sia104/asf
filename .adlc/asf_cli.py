@@ -187,6 +187,16 @@ def skills_vendor(args: argparse.Namespace) -> int:
     return 0
 
 
+def size(args: argparse.Namespace) -> int:
+    try:
+        base_branch = load_config(_root(args)).base_branch
+    except ConfigError as error:
+        raise EvidenceError(str(error)) from error
+    report = evidence.size_report(Path.cwd(), base_branch, args.base)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0 if report["within_budget"] else EXIT_FAILED
+
+
 def _wrap(
     handler: Callable[[argparse.Namespace], None],
 ) -> Callable[[argparse.Namespace], int]:
@@ -309,6 +319,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     tier_parser.add_argument("--run-id", help="also record the assessment in a run")
     tier_parser.set_defaults(handler=tier)
+
+    size_parser = commands.add_parser(
+        "size", help="changed lines against the pull-request size budget (§15.4)"
+    )
+    size_parser.add_argument(
+        "--base", help="measure from the merge base with this ref (stacked PRs)"
+    )
+    size_parser.set_defaults(handler=size)
 
     evidence_parser = commands.add_parser("evidence", help="attach run evidence")
     evidence_commands = evidence_parser.add_subparsers(

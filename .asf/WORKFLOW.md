@@ -84,6 +84,38 @@ releases = ["*release*", "fastlane", "eas.json", ".goreleaser*"]
 high_risk_labels = ["high-risk", "security", "release", "infra", "migration", "breaking-change"]
 # Landing targets (base branches) that are always high risk.
 high_risk_targets = ["release/*", "release-*", "releases/*", "prod", "production"]
+
+[review]
+# Pull-request size budget (§15.4): changed lines from the merge base with the
+# base branch, excluding the paths below (lockfiles).
+max_changed_lines = 600
+# The factory also excludes vendored third-party skills: they are verbatim
+# upstream content verified by `asf skills verify --upstream`, not reviewed source.
+size_exclude = ["*.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "go.sum", "Package.resolved", "skills/external/**"]
+# Only these severities trigger another review round; others are follow-ups.
+blocking_severities = ["P0", "P1"]
+
+[review.rounds]
+# Review-round caps per tier (§7, §15.4); hitting a cap escalates.
+low = 3
+high = 6
+
+# Reviewer tiers (§15.4): early rounds may use the light reviewer; the round
+# that declares a change clean must use the strong one.
+[review.reviewers.light]
+provider = "codex"
+model = "gpt-6.2-sol"
+effort = "medium"
+
+[review.reviewers.strong]
+provider = "codex"
+model = "gpt-6.2-sol"
+effort = "xhigh"
+
+[usage]
+# Pause new agent turns (enter waiting-usage) at this fraction of a
+# subscription window (§15.4).
+pause_at = 0.9
 +++
 
 # ASF workflow configuration (factory repository)
