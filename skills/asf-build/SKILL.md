@@ -29,8 +29,10 @@ again, then `asf run resume RUN`. Never switch to a paid API.
    and tests) with `asf gates add NAME "COMMAND"`, for example
    `asf gates add tests "uv run pytest"`. Each gate is one command line with no
    shell features. `asf gate run` then runs it, and so does CI.
-2. **Seal.** `asf run transition RUN sealing`, then create the feature branch and
-   run `asf run transition RUN building`. Mac runs are `holdout: unsealed` (§6.2), so
+2. **Seal.** `asf run transition RUN sealing`. Delegate a fresh Codex child with
+   `asf-test-author`, giving it the spec only. It commits the public tests and runs
+   `asf holdout seal`. Then create the feature branch and run
+   `asf run transition RUN building`. Mac runs are `holdout: unsealed` (§6.2), so
    only low-tier changes can land. Escalate a high-tier change.
 3. **Build.** For each task in DAG order, delegate a child in a worktree with
    `asf-implement`: Opus for judgment-heavy tasks, Sonnet for mechanical ones. Tasks
@@ -46,8 +48,10 @@ again, then `asf run resume RUN`. Never switch to a paid API.
    P0/P1 findings send the run back to building: fix them, re-run the gates,
    return to reviewing, and use a new reviewer. P2/P3 findings are follow-ups for
    the PR description. At the cap the run escalates: stop and report.
-5. **Evaluate.** `asf run transition RUN evaluating`. Drive the real interface
-   (process, HTTP, CLI or browser) against every REQ. Attach what you observed with
+5. **Evaluate.** `asf run transition RUN evaluating`. Delegate a fresh child
+   from another family with `asf-evaluate`. It runs `asf holdout eval RUN`, which
+   must pass before hardening, and drives the real interface (process, HTTP, CLI or
+   browser) against every REQ. Attach what you observed with
    `asf evidence attach RUN observations FILE` (A3). Failures go back to building
    as behaviour-only bug reports.
 6. **Harden.** `asf run transition RUN hardening`, then `landing`. The required
