@@ -29,4 +29,4 @@ itself.
 
 In T3 Code, create scheduled tasks that run this skill, for example nightly for
 audit and CVEs, and weekly for gardening. On the Linux box, run them in its
-environment. Copy `PLAN.md` from the template in `.adlc/defaults/PLAN.md`.
+environment. Copy `PLAN.md` from the template in `.asf/defaults/PLAN.md`.

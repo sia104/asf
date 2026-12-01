@@ -61,7 +61,7 @@ box. See [docs/linux-box.md](docs/linux-box.md).
 | build a feature or an app | `asf-build` | `asf decision go`, then `asf land` |
 | release a version | `asf-release` | answer at most 4 questions |
 | research a goal for 12–48 hours with 4–12 agents | `asf-lab` | write `GOALS.md` (metrics, benchmark command, time box) |
-| keep a project healthy on a schedule | `asf-maintain` | copy `.adlc/defaults/PLAN.md` to `PLAN.md` and schedule it in T3 |
+| keep a project healthy on a schedule | `asf-maintain` | copy `.asf/defaults/PLAN.md` to `PLAN.md` and schedule it in T3 |
 
 ## Check the factory
 

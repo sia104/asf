@@ -2,8 +2,8 @@
   "schema_version": "1.0",
   "managed_paths": [
     {
-      "source": ".adlc",
-      "destination": ".adlc",
+      "source": ".asf",
+      "destination": ".asf",
       "exclude": [
         "evidence/**",
         "install.json",
@@ -11,7 +11,10 @@
         ".pytest_cache/**",
         ".mypy_cache/**",
         ".ruff_cache/**",
-        "**/__pycache__/**"
+        "**/__pycache__/**",
+        "WORKFLOW.md",
+        "allowed_signers",
+        "proposals/**"
       ]
     },
     {
@@ -19,8 +22,8 @@
       "destination": ".codex/skills"
     },
     {
-      "source": ".github/workflows/adlc.yml",
-      "destination": ".github/workflows/adlc.yml"
+      "source": ".github/workflows/asf.yml",
+      "destination": ".github/workflows/asf.yml"
     },
     {
       "source": "AGENTS.md",
@@ -32,11 +35,11 @@
     }
   ],
   "gitignore_entries": [
-    ".adlc/evidence/",
-    ".adlc/.venv/",
-    ".adlc/.pytest_cache/",
-    ".adlc/.mypy_cache/",
-    ".adlc/.ruff_cache/",
-    ".adlc/**/__pycache__/"
+    ".asf/evidence/",
+    ".asf/.venv/",
+    ".asf/.pytest_cache/",
+    ".asf/.mypy_cache/",
+    ".asf/.ruff_cache/",
+    ".asf/**/__pycache__/"
   ]
 }

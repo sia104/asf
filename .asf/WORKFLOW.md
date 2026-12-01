@@ -1,7 +1,7 @@
 +++
 # ASF workflow configuration for the factory repository itself (sia104/asf).
 #
-# This file keeps every default from `.adlc/defaults/WORKFLOW.md` (a test
+# This file keeps every default from `.asf/defaults/WORKFLOW.md` (a test
 # enforces that) and adds the factory's own code. A project overrides the
 # bundled default by committing its own `.asf/WORKFLOW.md`. Tier
 # computation always uses the union of: the non-removable floor built into
@@ -61,14 +61,13 @@ ci = [
 ]
 asf-config = [".asf/**"]
 factory-code = [
-  ".adlc/**",
+  ".asf/**",
   ".codex/**",
   ".claude/**",
   ".agents/**",
   "AGENTS.md",
   "CLAUDE.md",
   "src/asf/**",
-  "src/adlc_bootstrap/**",
   "bootstrap/**",
   "skills/**",
   "evals/**",

@@ -46,7 +46,7 @@ loops, 8 active hours) escalate to you. A usage limit pauses the run in
 
 - **Facts, not claims.** A gate passes only when `asf` ran it. The result is
   bound to the commit and the working-tree fingerprint, and recorded in a
-  hash-chained ledger under `.adlc/evidence/`.
+  hash-chained ledger under `.asf/evidence/`.
 - **Builder is not judge.** Reviewers, evaluators and README testers must come
   from a different model family than the implementer.
 - **Holdouts.** Scenarios written from the spec alone sit outside the project in
@@ -84,9 +84,9 @@ Run `asf --help` for the full list. Every command works inside an ASF project.
 
 | File | Purpose |
 | --- | --- |
-| `.adlc/quality-gates.json` | the project's required gates (`asf gates`); CI must run the same verify commands |
-| `.adlc/config.json` | base branch and repository visibility |
-| `.asf/WORKFLOW.md` | high-risk paths, size budget, review caps, reviewer models, usage pause threshold (defaults in `.adlc/defaults/WORKFLOW.md`) |
+| `.asf/quality-gates.json` | the project's required gates (`asf gates`); CI must run the same verify commands |
+| `.asf/config.json` | base branch and repository visibility |
+| `.asf/WORKFLOW.md` | high-risk paths, size budget, review caps, reviewer models, usage pause threshold (defaults in `.asf/defaults/WORKFLOW.md`) |
 | `.asf/allowed_signers` | hosts trusted to sign landings |
 | `CONSTITUTION.md` | articles every agent follows; a project may add articles, never weaken them |
 | `PLAN.md`, `GOALS.md` | maintenance policy, and lab targets with a fixed benchmark command |
@@ -94,7 +94,8 @@ Run `asf --help` for the full list. Every command works inside an ASF project.
 ## Repository layout
 
 ```
-.adlc/            the asf core (Python, standard library only) and its tests
+.asf/            everything ASF in a project: the core (Python, standard library
+                  only) and its tests, gates, WORKFLOW.md and the git-ignored evidence
 src/asf/          the installed `asf` launcher, `asf init` and `asf-skills`
 skills/           ASF skills; skills/external/ holds pinned third-party skills
 .codex/skills/    retrospect-it, which the learning stage uses
@@ -106,17 +107,17 @@ docs/linux-box.md setting up the unattended Linux box
 ## Developing ASF
 
 ```sh
-uv sync --frozen --extra dev && uv sync --project .adlc --frozen --extra dev
-uv run --project .adlc --frozen pytest .adlc/tests      # core
+uv sync --frozen --extra dev && uv sync --project .asf --frozen --extra dev
+uv run --project .asf --frozen pytest .asf/tests      # core
 uv run --frozen pytest                                   # launcher, installer, evals
 uv run --frozen ruff check . && uv run --frozen ruff format --check .
-uv run --project .adlc --frozen mypy --config-file .adlc/pyproject.toml .adlc/asf_cli.py
+uv run --project .asf --frozen mypy --config-file .asf/pyproject.toml .asf/asf_cli.py
 gitleaks dir . && semgrep scan --config p/default --error .
 uv run --frozen asf eval                                 # full eval suite, about 4 minutes
 ```
 
 `master` is protected. Every change goes through a pull request, and CI must pass
-before it can merge: `adlc-quality` (core), `quality` (lint, types, tests and
+before it can merge: `asf-core` (core), `quality` (lint, types, tests and
 benchmarks) and `sandbox` (the tamper suite under real bubblewrap). The factory's
 own changes are high tier.
 
@@ -125,7 +126,7 @@ own changes are high tier.
 - Human confirmations (`asf decision go`, `asf land`) are typed at a terminal. An
   agent with its own pseudo-terminal could answer them. The sandbox narrows this,
   and `asf audit` detects any merge without a valid signature.
-- On the Mac, the core runs from the project's checkout. Changes to `.adlc/` are
+- On the Mac, the core runs from the project's checkout. Changes to `.asf/` are
   always high risk, and only sandboxed runs on the Linux box make the core
   read-only to builders.
 - Agents keep network access inside the sandbox; restrict egress with the host

@@ -7,7 +7,7 @@ description: Run ASF Build mode end to end, from a request to landed software, a
 
 You are the parent of a Build run (specification §6.1). Load `CONSTITUTION.md`.
 `asf` is the only writer of run state, and every stage ends on a fact that `asf`
-recorded. Never edit `.adlc/evidence/`. Never claim a gate passed: run it.
+recorded. Never edit `.asf/evidence/`. Never claim a gate passed: run it.
 
 ## Before every agent turn
 

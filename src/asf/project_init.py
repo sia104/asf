@@ -15,7 +15,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from adlc_bootstrap.cli import BootstrapError, bootstrap_from_git, install_from_checkout
+from asf.bootstrap import BootstrapError, bootstrap_from_git, install_from_checkout
 
 FACTORY = "https://github.com/sia104/asf.git"
 
@@ -44,14 +44,14 @@ def init(
         )
     else:
         bootstrap_from_git(target, source_repository=source, source_ref=ref)
-    (target / ".adlc" / "config.json").write_text(
+    (target / ".asf" / "config.json").write_text(
         json.dumps(
             {"base_branch": branch, "repository_visibility": visibility}, indent=2
         )
         + "\n",
         encoding="utf-8",
     )
-    command = [sys.executable, str(target / ".adlc" / "asf_cli.py")]
+    command = [sys.executable, str(target / ".asf" / "asf_cli.py")]
     command += ["--project-root", str(target), "gates", "init"]
     for item in verify:
         command += ["--verify", item]

@@ -39,7 +39,7 @@ A read-only Codex is fine for reviewers.
 
 Verified on the box (Ubuntu 26.04, bubblewrap 0.11.1):
 - writes to the worktree succeed;
-- writing `.adlc/quality-gates.json` or `CONSTITUTION.md` fails with "Read-only file system";
+- writing `.asf/quality-gates.json` or `CONSTITUTION.md` fails with "Read-only file system";
 - `~/.config/gh`, `~/.ssh` and `~/.asf` appear empty;
 - `claude -p` and `codex exec` both answer inside the sandbox;
 - the run records `execution.sandbox: true`.
@@ -51,11 +51,12 @@ user.name/user.email`) and its own key from `asf keys init --write`, added to
 The first call marks the run `execution.sandbox`, which is allowed only before
 `building`. With sealed holdouts the run is then `holdout: sealed`, and a
 high-tier change can land after a passing `asf holdout eval`. Inside the sandbox
-the worktree is writable. The core and its evidence, `.asf/`, `.github/`, the
-spec, the acceptance tests, `CONSTITUTION.md` and `AGENTS.md` are read-only. The
+the worktree is writable. Read-only: `.asf/` (the core, its evidence and the
+project's ASF configuration), `.github/`, the spec, the acceptance tests,
+`CONSTITUTION.md` and `AGENTS.md`. The
 sealed store (`~/.asf/store`) and the Git, GitHub, SSH and GPG credentials are
 hidden. `asf` itself (gates, review records, land) runs outside the sandbox, as
-the parent. The tamper suite (`.adlc/tests/test_sandbox.py`) checks all of this in
+the parent. The tamper suite (`.asf/tests/test_sandbox.py`) checks all of this in
 CI's `sandbox` job.
 
 Agents keep network access, because they need their APIs. Restrict egress to an

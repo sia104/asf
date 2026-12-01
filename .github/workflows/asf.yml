@@ -1,0 +1,57 @@
+name: ASF core
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  asf-core:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.12.19"
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Sync the asf core environment
+        run: uv sync --project .asf --frozen --extra dev
+
+      - name: Test the asf core
+        run: uv run --project .asf --frozen pytest .asf/tests
+
+      - name: Lint the asf core
+        run: uv run --project .asf --frozen ruff check .asf
+
+      - name: Check asf core formatting
+        run: uv run --project .asf --frozen ruff format --check .asf
+
+      - name: Type-check the asf core
+        run: >
+          uv run --project .asf --frozen mypy
+          .asf/evidence.py
+          .asf/lifecycle.py
+          .asf/preflight.py
+          .asf/core_config.py
+          .asf/gitops.py
+
+      - name: Type-check ASF core with its protected configuration
+        run: >
+          uv run --project .asf --frozen mypy
+          --config-file .asf/pyproject.toml
+          .asf/evidence.py
+          .asf/lifecycle.py
+          .asf/preflight.py
+          .asf/core_config.py
+          .asf/gitops.py
+          .asf/asf_cli.py
+          .asf/risk.py
+          .asf/human.py

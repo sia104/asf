@@ -1,8 +1,8 @@
 """Locate a project's ASF core and hand the command line to it.
 
 The command tree and all run-state writes live in the project's core
-(``.adlc/asf_cli.py``), so the installed ``asf`` and ``python
-.adlc/asf_cli.py`` are the same program and there is exactly one writer.
+(``.asf/asf_cli.py``), so the installed ``asf`` and ``python
+.asf/asf_cli.py`` are the same program and there is exactly one writer.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-CORE_DIRECTORY = ".adlc"
+CORE_DIRECTORY = ".asf"
 CORE_MODULE = "asf_cli"
 
 

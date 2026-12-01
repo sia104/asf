@@ -40,12 +40,14 @@ def asf_executable() -> str:
 def make_project(tmp_path: Path) -> Path:
     project = tmp_path / "project"
     project.mkdir()
+    sys.path.insert(0, str(PROJECT_ROOT / ".asf"))
+    from project_gates import core_copy_ignore
+
     shutil.copytree(
-        PROJECT_ROOT / ".adlc",
-        project / ".adlc",
-        ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
+        PROJECT_ROOT / ".asf",
+        project / ".asf",
+        ignore=core_copy_ignore(PROJECT_ROOT / ".asf"),
     )
-    shutil.copytree(PROJECT_ROOT / ".asf", project / ".asf")
     shutil.copy2(PROJECT_ROOT / ".gitignore", project / ".gitignore")
     (project / "src").mkdir()
     (project / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
@@ -70,7 +72,7 @@ def test_installed_asf_command_dispatches_to_project_core(tmp_path: Path) -> Non
     # New repositories default to private (§9): no origin, no first-publish risk.
     assert assessment["tier"] == "low"
     assert assessment["changed_paths"] == ["src/app.py"]
-    config = project / ".adlc" / "config.json"
+    config = project / ".asf" / "config.json"
     config.write_text(
         config.read_text(encoding="utf-8").replace('"private"', '"public"'),
         encoding="utf-8",
