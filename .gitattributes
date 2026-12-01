@@ -1,0 +1,3 @@
+# Vendored external skills keep their exact upstream bytes (see
+# skills/external.lock.json): no line-ending conversion on checkout.
+skills/external/** -text

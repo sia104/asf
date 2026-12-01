@@ -5,20 +5,25 @@ upstream commit, and their licence is copied beside them. ``skills/external.lock
 records the repository, the 40-character commit SHA, the licence, the SHA-256
 of every vendored file and which files are executable. A floating reference (a
 branch, a tag, a short SHA), a missing licence or a vendored file that differs
-from the lock is a preflight error. Vendoring (``asf skills vendor``) reads the
-exact blobs and modes from the pinned Git tree; an update re-vendors at a new
-SHA, so its pull request shows the upstream diff.
+from the lock is a preflight error. Content is read from the pinned Git tree,
+never from a checkout, so it is the exact blob bytes and modes. An update
+re-vendors at a new SHA, so its pull request shows the upstream diff.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import re
+import shutil
 import subprocess
-from collections.abc import Sequence
+import tempfile
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
 LOCK_FILE = "skills/external.lock.json"
 VENDOR_ROOT = "skills/external"
@@ -36,6 +41,11 @@ ENTRY_KEYS = {
     "files",
     "executable",
 }
+REGULAR_FILE = "100644"
+EXECUTABLE_FILE = "100755"
+
+# Vendored path -> (content, executable)
+Blobs = dict[str, tuple[bytes, bool]]
 
 
 class ExternalSkillError(ValueError):
@@ -296,4 +306,308 @@ def _tree_issues(project_root: Path, lock: dict[str, Any] | None) -> list[str]:
         for child in sorted(vendor_root.iterdir()):
             if child.name not in names:
                 problems.append(f"{VENDOR_ROOT}/{child.name} is not in the lock")
+    return problems
+
+
+def _git(cwd: Path, *arguments: str) -> bytes:
+    result = subprocess.run(
+        ("git", *arguments), cwd=cwd, capture_output=True, timeout=600
+    )
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip()[:500]
+        raise ExternalSkillError(f"git {arguments[0]} failed: {detail}")
+    return result.stdout
+
+
+def _tree_entries(
+    repository: Path, commit: str, path: str
+) -> list[tuple[str, str, str, str]]:
+    """``(mode, type, object, path)`` for each entry under ``path`` at ``commit``."""
+    arguments = ["ls-tree", "-r", "-z", "--full-tree", commit]
+    if path != ".":
+        arguments += ["--", path]
+    listing = _git(repository, *arguments)
+    entries = []
+    for item in filter(None, listing.split(b"\0")):
+        meta, raw = item.split(b"\t", 1)
+        mode, kind, obj = meta.decode("ascii").split(" ")
+        name = raw.decode("utf-8", "surrogateescape")
+        parts = name.split("/")
+        if any(
+            part in ("", ".", "..")
+            or part.casefold() in (".git", ".gitattributes", ".gitmodules")
+            or "\\" in part
+            for part in parts
+        ):
+            raise ExternalSkillError(f"unsafe path in the upstream tree: {name!r}")
+        entries.append((mode, kind, obj, name))
+    return entries
+
+
+def _blob(
+    repository: Path, mode: str, kind: str, obj: str, path: str
+) -> tuple[bytes, bool]:
+    if kind != "blob" or mode not in (REGULAR_FILE, EXECUTABLE_FILE):
+        raise ExternalSkillError(
+            f"upstream entry is not a regular file (mode {mode}, {kind}): {path}"
+        )
+    return _git(repository, "cat-file", "blob", obj), mode == EXECUTABLE_FILE
+
+
+def _check_repository(repository: str) -> None:
+    """A repository operand that is neither a Git option nor carries credentials."""
+    if not repository or repository.startswith("-"):
+        raise ExternalSkillError(f"invalid repository: {repository!r}")
+    parsed = urlsplit(repository)
+    if parsed.username or parsed.password or "@" in parsed.netloc:
+        raise ExternalSkillError(
+            "repository URLs must not contain credentials; use a Git credential helper"
+        )
+
+
+def upstream_files(
+    repository: str, commit: str, source_path: str, licence_sources: list[str]
+) -> tuple[Blobs, list[str]]:
+    """The exact blobs and modes to vendor from ``repository`` at ``commit``.
+
+    Returns the vendored path -> (content, executable) map and the licence names.
+    Paths are resolved in the commit's tree: symlinks, submodules and anything
+    outside the tree (such as ``.git``) cannot be selected.
+    """
+    if not PINNED_COMMIT.fullmatch(commit):
+        raise ExternalSkillError(
+            f"floating reference {commit!r}; pin an exact 40-character commit SHA"
+        )
+    _check_repository(repository)
+    source_path = _relative(source_path, "source path").rstrip("/")
+    sources = [_relative(item, "licence path") for item in licence_sources]
+    if not sources:
+        raise ExternalSkillError("a licence file is required")
+    with tempfile.TemporaryDirectory(prefix="asf-vendor-") as temporary:
+        bare = Path(temporary)
+        _git(bare, "init", "-q", "--bare")
+        _git(
+            bare,
+            "-c",
+            "fetch.fsckObjects=true",
+            "fetch",
+            "-q",
+            "--depth",
+            "1",
+            "--",
+            repository,
+            commit,
+        )
+        if _git(bare, "rev-parse", "--verify", f"{commit}^{{commit}}").strip() != (
+            commit.encode("ascii")
+        ):
+            raise ExternalSkillError("the fetched commit does not match the pin")
+        files: Blobs = {}
+        prefix = "" if source_path == "." else f"{source_path}/"
+        for mode, kind, obj, path in _tree_entries(bare, commit, source_path):
+            if not path.startswith(prefix):
+                raise ExternalSkillError(
+                    f"source path is not a directory: {source_path}"
+                )
+            files[path.removeprefix(prefix)] = _blob(bare, mode, kind, obj, path)
+        if not files:
+            raise ExternalSkillError(
+                f"source path not found at the commit: {source_path}"
+            )
+        names = [licence_name(item) for item in sources]
+        # Top-level names of files and directories alike, case-insensitively.
+        taken = {name.split("/", 1)[0].casefold() for name in files}
+        for item, name in zip(sources, names, strict=True):
+            entries = [
+                entry for entry in _tree_entries(bare, commit, item) if entry[3] == item
+            ]
+            if len(entries) != 1:
+                raise ExternalSkillError(f"licence not found at the commit: {item}")
+            if name.casefold() in taken:
+                raise ExternalSkillError(f"licence file name collides: {name}")
+            taken.add(name.casefold())
+            mode, kind, obj, _ = entries[0]
+            content, _ = _blob(bare, mode, kind, obj, item)
+            files[name] = (content, False)
+    # Every path prefix, so `Guide/a` and `guide/b` (one directory on a
+    # case-insensitive disk) and file-versus-directory clashes are caught.
+    seen: dict[str, str] = {}
+    for path in files:
+        parts = path.split("/")
+        for depth in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:depth])
+            kind = "file" if depth == len(parts) else "directory"
+            key = prefix.casefold()
+            if seen.setdefault(key, f"{prefix}:{kind}") != f"{prefix}:{kind}":
+                raise ExternalSkillError(
+                    f"vendored paths collide on a case-insensitive disk: {prefix}"
+                )
+    folded = [name.casefold() for name in files]
+    if len(set(folded)) != len(folded):
+        raise ExternalSkillError(
+            "vendored file names collide on a case-insensitive disk"
+        )
+    return files, names
+
+
+@contextmanager
+def _project_lock(project_root: Path) -> Iterator[None]:
+    """Serialize vendoring in one project across processes."""
+    # Inside the repository's own Git directory, so every process agrees on it
+    # whatever its TMPDIR.
+    try:
+        location = _git(project_root, "rev-parse", "--git-path", "asf-vendor.lock")
+    except ExternalSkillError as error:
+        raise ExternalSkillError("vendoring needs a Git repository") from error
+    path = project_root / location.decode("utf-8").strip()
+    with path.open("a+b") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+def _write_tree(directory: Path, files: Blobs) -> None:
+    root = directory.resolve()
+    for relative, (content, executable) in files.items():
+        target = directory / relative
+        if not target.resolve().is_relative_to(root):
+            raise ExternalSkillError(f"vendored path escapes the tree: {relative!r}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        target.chmod(0o755 if executable else 0o644)
+
+
+def vendor_skill(
+    project_root: Path,
+    name: str,
+    repository: str,
+    commit: str,
+    source_path: str,
+    spdx: str,
+    license_paths: list[str],
+) -> dict[str, Any]:
+    """Vendor ``source_path`` and the licence files of ``repository`` at ``commit``.
+
+    The first licence path is the licence; further paths (for example an Apache
+    NOTICE) are copied beside it. The new tree is staged and swapped in under a
+    project lock, and the previous tree and lock are restored if anything fails.
+    """
+    if not SKILL_NAME.fullmatch(name):
+        raise ExternalSkillError(f"invalid skill name: {name!r}")
+    if not SPDX.fullmatch(spdx):
+        raise ExternalSkillError("the licence must be an SPDX identifier")
+    for relative in ("skills", VENDOR_ROOT, f"{VENDOR_ROOT}/{name}", LOCK_FILE):
+        if (project_root / relative).is_symlink():
+            raise ExternalSkillError(f"{relative} must not be a symlink")
+    files, licence_names = upstream_files(
+        repository, commit, source_path, license_paths
+    )
+    entry = {
+        "name": name,
+        "repository": repository,
+        "commit": commit,
+        "source_path": _relative(source_path, "source path").rstrip("/"),
+        "license": {
+            "spdx": spdx,
+            "sources": [_relative(item, "licence path") for item in license_paths],
+            "files": licence_names,
+        },
+        "files": {
+            key: hashlib.sha256(value).hexdigest() for key, (value, _) in files.items()
+        },
+        "executable": sorted(
+            key for key, (_, executable) in files.items() if executable
+        ),
+    }
+    vendor_root = project_root / VENDOR_ROOT
+    vendor_root.mkdir(parents=True, exist_ok=True)
+    lock_path = project_root / LOCK_FILE
+    destination = vendor_root / name
+    with _project_lock(project_root):
+        lock = load_lock(project_root) or {"schema_version": LOCK_SCHEMA, "skills": []}
+        locked = [item for item in lock["skills"] if item.get("name") == name]
+        if destination.exists() and not locked:
+            raise ExternalSkillError(
+                f"{destination} exists and is not a locked skill; refusing to replace it"
+            )
+        if locked and destination.exists():
+            drift = _entry_issues(project_root, locked[0], 0)
+            if drift:
+                raise ExternalSkillError(
+                    f"{destination} differs from its lock ({'; '.join(drift)}); "
+                    "refusing to replace local changes"
+                )
+        skills = [item for item in lock["skills"] if item.get("name") != name]
+        lock["skills"] = sorted([*skills, entry], key=lambda item: str(item["name"]))
+        staging = Path(
+            tempfile.mkdtemp(prefix=f".{name}-staging-", dir=vendor_root.parent)
+        )
+        backup = staging.with_name(staging.name.replace("staging", "previous"))
+        previous_lock = lock_path.read_bytes() if lock_path.is_file() else None
+        staged_tree = staging / "tree"
+        written = succeeded = False
+        try:
+            _write_tree(staged_tree, files)
+            written = True
+            staged_lock = staging / "lock.json"
+            staged_lock.write_text(
+                json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
+            if destination.exists():
+                destination.rename(backup)
+            staged_tree.rename(destination)
+            staged_lock.replace(lock_path)
+            succeeded = True
+        except BaseException:
+            # Recover from what is on disk, not from how far the code got: an
+            # interrupt can land between a rename and the next statement.
+            if written and not staged_tree.exists() and destination.exists():
+                shutil.rmtree(destination)
+            if backup.exists():
+                backup.rename(destination)
+            if previous_lock is None:
+                lock_path.unlink(missing_ok=True)
+            else:
+                lock_path.write_bytes(previous_lock)
+            raise
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+            if succeeded:  # a failed recovery keeps the backup for the human
+                shutil.rmtree(backup, ignore_errors=True)
+    return entry
+
+
+def upstream_issues(project_root: Path, refs: Sequence[str] = ()) -> list[str]:
+    """Re-fetch every pinned commit and compare the vendored bytes and modes."""
+    problems = lock_issues(project_root, refs)
+    if problems:
+        return problems
+    lock = load_lock(project_root)
+    for entry in lock["skills"] if lock else []:
+        name = entry["name"]
+        try:
+            expected, licence_names = upstream_files(
+                entry["repository"],
+                entry["commit"],
+                entry["source_path"],
+                entry["license"]["sources"],
+            )
+        except ExternalSkillError as error:
+            problems.append(f"{name}: {error}")
+            continue
+        if entry["license"]["files"] != licence_names:
+            problems.append(f"{name}: locked licence files differ from upstream")
+        directory = project_root / VENDOR_ROOT / name
+        for relative in sorted(set(expected) | set(entry["files"])):
+            path = directory / relative
+            if relative not in expected:
+                problems.append(
+                    f"{name}: not in upstream {entry['commit']}: {relative}"
+                )
+            elif not path.is_file() or path.read_bytes() != expected[relative][0]:
+                problems.append(f"{name}: differs from upstream: {relative}")
+            elif _executable(path) != expected[relative][1]:
+                problems.append(f"{name}: mode differs from upstream: {relative}")
     return problems
