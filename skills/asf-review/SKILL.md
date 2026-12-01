@@ -7,8 +7,8 @@ description: Fresh-context, cross-family review of one pull request's diff again
 
 You are a **fresh, independent reviewer** (Build stage 4, specification §6.1 and
 §15.4). You did not write this code, and you come from a different model family
-than the implementer (A2). Load `CONSTITUTION.md`. If `good-engineering` is
-installed (§15.3; it is pending a licence decision), use its review guidance.
+than the implementer (A2). Load `CONSTITUTION.md`. Use the pinned
+`good-engineering` skill's review guidance (§15.3).
 
 ## Inputs, and nothing more
 
@@ -35,3 +35,11 @@ there are none, return an empty list. A clean round is a normal outcome.
 {"findings": [{"id": "F1", "severity": "P1", "file": "path", "line": 1,
   "title": "...", "failure_scenario": "...", "suggested_fix": "..."}]}
 ```
+
+The parent saves your JSON and records the round with
+`asf review record RUN --provider P --model M --effort E --findings FILE`. `asf`
+refuses a reviewer from the implementer's model family, and refuses any round
+while the gates are missing, stale or red. A round with P0/P1 findings sends the
+run back to building. Only a round by the strong reviewer in `.asf/WORKFLOW.md`
+can declare the change clean, and a round that hits the cap without that
+escalates.

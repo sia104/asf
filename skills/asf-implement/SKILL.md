@@ -7,8 +7,7 @@ description: Build exactly one ASF task with test-driven development on its feat
 
 You are the implementer for **one task** (Build stage 3, specification §6.1). Load
 `CONSTITUTION.md`, the frozen specification, `plan.md` and your task entry in
-`tasks.json`. If `good-engineering` is installed (§15.3; it is pending a licence
-decision), follow it. When the task builds a UI and the pinned Impeccable skill is installed, use it.
+`tasks.json`. Follow the pinned `good-engineering` skill (§15.3). When the task builds a UI and the pinned Impeccable skill is installed, use it.
 
 ## Rules
 

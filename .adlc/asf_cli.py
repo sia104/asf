@@ -35,7 +35,6 @@ EXIT_NOT_IMPLEMENTED = 3
 CORE_DIRECTORY = ".adlc"
 
 NOT_IMPLEMENTED: dict[tuple[str, ...], int] = {
-    ("review", "record"): 2,
     ("land",): 2,
     ("holdout", "seal"): 3,
     ("audit",): 4,
@@ -138,6 +137,19 @@ def plan_check(args: argparse.Namespace) -> int:
         f"{len(summary.get('tasks', []))} tasks cover "
         f"{len(summary.get('requirements', []))} requirements",
     )
+
+
+def review_record(args: argparse.Namespace) -> int:
+    entry = evidence.review_record(
+        _root(args),
+        Path.cwd(),
+        args.run_id,
+        {"provider": args.provider, "model": args.model, "effort": args.effort},
+        Path(args.file),
+        args.implementer,
+    )
+    print(json.dumps(entry, indent=2, sort_keys=True))
+    return 0
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -530,7 +542,24 @@ def build_parser() -> argparse.ArgumentParser:
 
     review = commands.add_parser("review", help="review-loop verdicts")
     review_commands = review.add_subparsers(dest="review_command", required=True)
-    _stub(review_commands, ("review", "record"), "record a review verdict")
+    review_rec = review_commands.add_parser(
+        "record",
+        help="record a review round; blocking findings return the run to building",
+    )
+    review_rec.add_argument("run_id")
+    review_rec.add_argument("--provider", required=True, help="e.g. codex")
+    review_rec.add_argument("--model", required=True)
+    review_rec.add_argument("--effort", required=True)
+    review_rec.add_argument(
+        "--findings",
+        dest="file",
+        required=True,
+        help="JSON list of {severity: P0-P3, title, file?, line?}",
+    )
+    review_rec.add_argument(
+        "--implementer", help="implementer provider, if the run did not record one"
+    )
+    review_rec.set_defaults(handler=review_record)
     holdout = commands.add_parser("holdout", help="sealed holdout scenarios")
     holdout_commands = holdout.add_subparsers(dest="holdout_command", required=True)
     _stub(holdout_commands, ("holdout", "seal"), "seal holdout scenarios")

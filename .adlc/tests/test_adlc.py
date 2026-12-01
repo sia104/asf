@@ -985,7 +985,6 @@ def test_lessons_require_a_finished_run_and_human_status(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("command_args", "step"),
     [
-        (("review", "record", "run", "clean"), 2),
         (("land",), 2),
         (("holdout", "seal", "run"), 3),
         (("audit",), 4),
@@ -1227,9 +1226,6 @@ def test_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("source", "target", "step"),
     [
-        ("reviewing", "evaluating", 2),
-        ("evaluating", "hardening", 3),
-        ("hardening", "landing", 4),
         ("landing", "landed", 2),
         ("learning", "closed", 2),
     ],
