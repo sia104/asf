@@ -42,7 +42,7 @@ def test_tamper_suite_blocks_the_builder(
     store = tmp_path / "store"
     monkeypatch.setenv("ASF_STORE", str(store))
     repo = make_repository(tmp_path)
-    (repo / ".asf").mkdir()
+    (repo / ".asf").mkdir(exist_ok=True)
     (repo / ".asf" / "WORKFLOW.md").write_text("+++\n+++\n", encoding="utf-8")
     run_id = create_run(repo, tmp_path)
     sealed = store / repo.name / run_id
