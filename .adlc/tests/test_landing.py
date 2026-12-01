@@ -66,6 +66,10 @@ def test_land_merges_only_green_attested_work_after_human_confirmation(
     assert "only through `asf land`" in manual.stderr
 
     head = command("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
+    pull_request(fake_gh, head, "SUCCESS")
+    unsigned = asf(repo, "land", run_id, check=False)
+    assert "run `asf keys init`" in unsigned.stderr
+    asf(repo, "keys", "init")
     pull_request(fake_gh, head, "")
     pending = asf(repo, "land", run_id, check=False)
     assert pending.returncode == 2
@@ -86,6 +90,10 @@ def test_land_merges_only_green_attested_work_after_human_confirmation(
     attested = value["attestation"]
     assert (attested["head"], attested["tier"], attested["ci"]) == (head, "low", ["ci"])
     assert attested["merge"]["actor"] == "human"
+    note = command(
+        "git", "notes", "--ref", "refs/notes/asf-attestations", "show", head, cwd=repo
+    ).stdout
+    assert json.loads(note)["attestation"]["head"] == head
 
     asf(repo, "run", "transition", run_id, "learning")
     early = asf(repo, "run", "transition", run_id, "closed", check=False)

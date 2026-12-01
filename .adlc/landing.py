@@ -18,7 +18,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import attest
 import evidence
+from attest import AttestError
 from evidence import EvidenceError
 from human import HumanConfirmationError, confirm_human
 
@@ -130,6 +132,8 @@ def land(root: Path, project_root: Path, run_id: str) -> dict[str, Any]:
         raise EvidenceError("push the reviewed head; the pull request head differs")
     ci = ensure_ci_green(pr)
     record = attestation(manifest, state, pr, ci)
+    if not attest.key_path().is_file():
+        raise EvidenceError("no attestation key on this host; run `asf keys init`")
     try:
         provenance = confirm_human(
             f"Land run {run_id}: merge {pr['url']} into {git['base_branch']}.\n"
@@ -142,10 +146,17 @@ def land(root: Path, project_root: Path, run_id: str) -> dict[str, Any]:
     def store(current: dict[str, Any]) -> None:
         if evidence.manifest_lifecycle(current).current_state != "landing":
             raise EvidenceError("run state changed while awaiting confirmation")
-        current["attestation"] = {**record, "merge": provenance}
+        current["attestation"] = {**record, "merge": provenance, "signature": signature}
 
     if evidence.repository_state(project_root) != state:
         raise EvidenceError("the repository changed while awaiting confirmation")
+    try:
+        signature = attest.sign(record)
+        attest.store(project_root, state["head"], record, signature)
+    except AttestError as error:
+        raise EvidenceError(
+            f"the attestation cannot be signed or pushed: {error}"
+        ) from error
     evidence.update_manifest(root, run_id, store, event_type="attestation.recorded")
     _gh(
         project_root,

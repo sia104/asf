@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import attest
 import evidence
 import holdouts
 import landing
@@ -40,7 +41,6 @@ EXIT_NOT_IMPLEMENTED = 3
 CORE_DIRECTORY = ".adlc"
 
 NOT_IMPLEMENTED: dict[tuple[str, ...], int] = {
-    ("audit",): 4,
     ("eval",): 7,
 }
 
@@ -241,6 +241,33 @@ def task_command(args: argparse.Namespace) -> int:
         )
     print(json.dumps(value, indent=2, sort_keys=True))
     return 0
+
+
+def keys_init(args: argparse.Namespace) -> int:
+    try:
+        line = attest.init_key()
+    except attest.AttestError as error:
+        raise EvidenceError(str(error)) from error
+    if args.write:
+        signers = Path.cwd() / attest.ALLOWED_SIGNERS
+        present = signers.read_text("utf-8").splitlines() if signers.is_file() else []
+        if line not in present:
+            signers.parent.mkdir(parents=True, exist_ok=True)
+            with signers.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        print(f"added this host's key to {attest.ALLOWED_SIGNERS}; land it via a PR")
+    print(line)
+    return 0
+
+
+def audit(args: argparse.Namespace) -> int:
+    try:
+        base = args.base or f"origin/{load_config(_root(args)).base_branch}"
+        report = attest.audit(Path.cwd(), base)
+    except (attest.AttestError, ConfigError) as error:
+        raise EvidenceError(str(error)) from error
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return EXIT_FAILED if report["gaps"] else 0
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -760,7 +787,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     retro_rec.add_argument("--none", help="why this run produced no lessons")
     retro_rec.set_defaults(handler=retro_record)
-    _stub(commands, ("audit",), "audit base-branch attestations")
+    audit_parser = commands.add_parser(
+        "audit",
+        help="every merge on the base carries a valid signed attestation (AC8)",
+    )
+    audit_parser.add_argument("--base", help="default: origin/<base branch>")
+    audit_parser.set_defaults(handler=audit)
+    keys = commands.add_parser("keys", help="attestation signing keys")
+    key_commands = keys.add_subparsers(dest="keys_command", required=True)
+    key_new = key_commands.add_parser(
+        "init", help="create this host's signing key and print its signer line"
+    )
+    key_new.add_argument(
+        "--write", action="store_true", help=f"append it to {attest.ALLOWED_SIGNERS}"
+    )
+    key_new.set_defaults(handler=keys_init)
     return parser
 
 

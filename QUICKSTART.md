@@ -18,6 +18,7 @@ asf-skills install --factory-root ~/asf       # skills for Claude Code and Codex
 ```sh
 asf init my-app --verify "tests=uv run pytest"
 cd my-app
+asf keys init --write          # this host signs attestations; trusted via .asf/allowed_signers
 git add -A && git commit -m "Install ASF"
 gh repo create my-app --private --source . --push
 ```
@@ -51,3 +52,9 @@ On the Mac, holdouts are `unsealed` (§6.2), so only **low-tier** changes land
 through `asf land`. Changes to auth, payments, CI, deploy files or other high-risk
 paths escalate unless the run's holdouts were sealed and evaluated on the Linux
 box. See [docs/linux-box.md](docs/linux-box.md).
+
+## Audit
+
+`asf audit` checks that every merge into the base branch was landed by `asf land`
+with a signed attestation. Run it any time; the maintain mode runs it on a
+schedule.

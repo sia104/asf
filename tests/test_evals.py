@@ -22,3 +22,4 @@ def test_cli_benchmark_lands_and_closes(tmp_path: Path) -> None:
     summary = json.loads(result.stdout)
     assert summary["path"][-3:] == ["landed", "learning", "closed"]
     assert summary["review_verdicts"] == ["clean-light", "clean"]
+    assert summary["audit_gaps"] == []

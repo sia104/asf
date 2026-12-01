@@ -87,7 +87,6 @@ def test_installed_asf_command_dispatches_to_project_core(tmp_path: Path) -> Non
     ("command", "step"),
     [
         (("eval",), 7),
-        (("audit",), 4),
     ],
 )
 def test_unimplemented_commands_never_pass(
