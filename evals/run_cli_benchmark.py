@@ -57,7 +57,10 @@ if args[:2] == ["pr", "view"]:
             "conclusion": "SUCCESS" if ci.returncode == 0 else "FAILURE"}}]}}))
 elif args[:2] == ["pr", "merge"]:
     sha = args[args.index("--match-head-commit") + 1]
-    git("push", "origin", sha + ":refs/heads/master")
+    git("fetch", "-q", "origin", "master")
+    tree = git("rev-parse", sha + "^{{tree}}")
+    merge = git("commit-tree", tree, "-p", "FETCH_HEAD", "-p", sha, "-m", "Merge PR 1")
+    git("push", "origin", merge + ":refs/heads/master")
 else:
     sys.exit(1)
 """
@@ -175,6 +178,7 @@ def new_project(work: Path, env: dict[str, str]) -> Path:
     (project / ".github" / "workflows" / "adlc.yml").write_text(WORKFLOW, "utf-8")
     (project / "tests").mkdir()
     (project / "tests" / "__init__.py").write_text("", encoding="utf-8")
+    run(env, project, sys.executable, ".adlc/asf_cli.py", "keys", "init", "--write")
     origin = work / "origin.git"
     run(env, work, "git", "init", "-q", "--bare", "-b", "master", str(origin))
     for command in (
@@ -301,11 +305,11 @@ def benchmark(work: Path) -> dict[str, object]:
     run(env, project, "git", "push", "-q", "-u", "origin", FEATURE)
     asf_as_human(env, project, "land", run_id)
     head = run(env, project, "git", "rev-parse", "HEAD").strip()
-    landed = run(
-        env, project, "git", "ls-remote", "origin", "refs/heads/master"
-    ).split()[0]
-    if landed != head:
-        raise BenchmarkError("origin/master is not the landed head")
+    run(env, project, "git", "fetch", "-q", "origin")
+    landed = run(env, project, "git", "rev-parse", "origin/master").strip()
+    if run(env, project, "git", "rev-parse", "origin/master^2").strip() != head:
+        raise BenchmarkError("origin/master is not a merge of the landed head")
+    audit = json.loads(asf(env, project, "audit"))
 
     # Learning: the retrospective, then close.
     asf(env, project, "run", "transition", run_id, "learning")
@@ -324,7 +328,8 @@ def benchmark(work: Path) -> dict[str, object]:
         ],
         "review_verdicts": verdicts,
         "attestation_sha256": manifest["attestation"]["sha256"],
-        "landed_head": landed,
+        "landed_merge": landed,
+        "audit_gaps": audit["gaps"],
     }
 
 
