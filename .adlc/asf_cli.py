@@ -25,6 +25,7 @@ from external_skills import (
     vendor_skill,
 )
 from lifecycle import STATES
+from plan_check import plan_issues, requirements, spec_issues
 from preflight import TrustedBaseError, trusted_base_refs
 from risk import RiskError, compute_tier
 
@@ -105,6 +106,38 @@ def spec_record(args: argparse.Namespace) -> int:
     digest = evidence.spec_record(_root(args), Path.cwd(), args.run_id, args.path)
     print(digest)
     return 0
+
+
+def _read_spec(path_value: str) -> tuple[Path, str]:
+    path = Path(path_value)
+    try:
+        return path, path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise EvidenceError(f"cannot read the specification: {error}") from error
+
+
+def _report(problems: list[str], success: str) -> int:
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    if not problems:
+        print(success)
+    return EXIT_FAILED if problems else 0
+
+
+def spec_lint(args: argparse.Namespace) -> int:
+    _, text = _read_spec(args.path)
+    found = len(requirements(text))
+    return _report(spec_issues(text), f"{found} requirements, all in EARS form")
+
+
+def plan_check(args: argparse.Namespace) -> int:
+    path, text = _read_spec(args.path)
+    problems, summary = plan_issues(text, path.parent)
+    return _report(
+        problems,
+        f"{len(summary.get('tasks', []))} tasks cover "
+        f"{len(summary.get('requirements', []))} requirements",
+    )
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -311,6 +344,21 @@ def build_parser() -> argparse.ArgumentParser:
     spec_rec.add_argument("run_id")
     spec_rec.add_argument("path")
     spec_rec.set_defaults(handler=spec_record)
+    lint = spec_commands.add_parser(
+        "lint", help="check REQ-IDs, EARS form and that nothing is left TBD"
+    )
+    lint.add_argument("path")
+    lint.set_defaults(handler=spec_lint)
+
+    plan = commands.add_parser("plan", help="plan facts")
+    plan_commands = plan.add_subparsers(dest="plan_command", required=True)
+    plan_chk = plan_commands.add_parser(
+        "check",
+        help="check plan.md and tasks.json beside a spec: REQ coverage, an "
+        "acyclic DAG, disjoint files for parallel tasks",
+    )
+    plan_chk.add_argument("path", help="the specification")
+    plan_chk.set_defaults(handler=plan_check)
 
     decision = commands.add_parser("decision", help="human decisions (interactive)")
     decision_commands = decision.add_subparsers(dest="decision_command", required=True)

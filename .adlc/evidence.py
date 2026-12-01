@@ -62,6 +62,7 @@ from lifecycle import (
     lifecycle_from_dict,
     new_lifecycle,
 )
+from plan_check import PLAN_FILE, TASKS_FILE, plan_issues, spec_issues
 from preflight import (
     EXPECTED_ADLC_VERSION,
     QUALITY_GATE_ISSUE_CODES,
@@ -121,13 +122,6 @@ SENSITIVE_CONTENT = (
 # Exits whose exit facts are produced by a later delivery step. They fail
 # closed so that nothing passes silently before the check exists.
 NOT_IMPLEMENTED_EXITS: dict[tuple[str, str], str] = {
-    ("planning", "sealing"): (
-        "plan validation (REQ coverage, acyclic task DAG, disjoint file "
-        "ownership) is not implemented (step 2)"
-    ),
-    ("sealing", "building"): (
-        "holdout sealing and the public-test red check are not implemented (step 3)"
-    ),
     ("reviewing", "evaluating"): (
         "a clean fresh cross-family review round recorded by `asf review record` "
         "is required; review recording is not implemented (step 2)"
@@ -1699,6 +1693,26 @@ def specification_matches(
     return dict(specification)
 
 
+def checked_plan(project_root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    """The plan beside the frozen spec, which must pass `asf plan check`."""
+    specification = specification_matches(project_root, manifest)
+    spec_path = project_root / specification["path"]
+    problems, summary = plan_issues(
+        spec_path.read_text(encoding="utf-8"), spec_path.parent
+    )
+    if problems:
+        raise EvidenceError(
+            "the plan does not pass `asf plan check`: " + "; ".join(problems)
+        )
+    directory = spec_path.parent
+    return {
+        **summary,
+        "plan_sha256": sha256_file(directory / PLAN_FILE),
+        "tasks_sha256": sha256_file(directory / TASKS_FILE),
+        "recorded_at": utc_now(),
+    }
+
+
 def human_decision_for_visit(
     manifest: dict[str, Any], kind: str, state: LifecycleState
 ) -> dict[str, Any] | None:
@@ -1748,7 +1762,20 @@ def enforce_transition(
         if blocked:
             raise EvidenceError(f"cannot leave {current} for {target}: {blocked}")
         if current == "intake" and target == "awaiting-go":
-            specification_matches(project_root, manifest)
+            specification = specification_matches(project_root, manifest)
+            text = (project_root / specification["path"]).read_text(encoding="utf-8")
+            problems = spec_issues(text)
+            if problems:
+                raise EvidenceError(
+                    "the specification does not pass `asf spec lint`: "
+                    + "; ".join(problems)
+                )
+        if current == "planning" and target == "sealing":
+            manifest["plan"] = checked_plan(project_root, manifest)
+        if current == "sealing" and target == "building":
+            # §6.2: interactive runs on the Mac cannot seal holdouts; they are
+            # tagged unsealed and land only at the low tier.
+            manifest["holdout"] = "unsealed"
         if current == "awaiting-go" and target == "planning":
             specification = specification_matches(project_root, manifest)
             go = human_decision_for_visit(manifest, "go", state)

@@ -35,7 +35,9 @@ Nobody has to guess what you meant.
 
 ## Exit
 
-1. Check the specification before you freeze it. In step 2 this check is procedural.
+1. Check the specification before you freeze it: `asf spec lint spec/<feature>/spec.md`
+   checks REQ-IDs, EARS form and undecided text, and `asf` repeats it before
+   `awaiting-go`. Also check by reading:
    - Every REQ-ID is unique and numbered in order.
    - Every requirement uses one of the EARS patterns above.
    - `grep -nE 'TBD|TODO|NEEDS CLARIFICATION|etc\.' spec/<feature>/spec.md` prints
