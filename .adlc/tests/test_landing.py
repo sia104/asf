@@ -13,7 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT / ".adlc"))
 
 from test_adlc import asf, asf_with_terminal, command, manifest, state_of  # noqa: E402
-from test_review import STRONG, building_run, findings, review  # noqa: E402
+from test_review import STRONG, building_run, findings, review, to_landing  # noqa: E402
 
 FAKE_GH = """#!{python}
 import os, sys
@@ -60,8 +60,7 @@ def test_land_merges_only_green_attested_work_after_human_confirmation(
 ) -> None:
     repo, run_id = building_run(tmp_path)
     review(repo, run_id, STRONG, findings(tmp_path), "--implementer", "claude")
-    for target in ("evaluating", "hardening", "landing"):
-        asf(repo, "run", "transition", run_id, target)
+    to_landing(repo, run_id, tmp_path)
     manual = asf(repo, "run", "transition", run_id, "landed", check=False)
     assert "only through `asf land`" in manual.stderr
 

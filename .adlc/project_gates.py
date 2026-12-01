@@ -28,6 +28,7 @@ GATE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 UNSAFE = re.compile(r"[\n\r]|^\s*$")
 SCANNERS = (
     ("secrets-tree", "gitleaks dir --no-banner --redact --exit-code 1 ."),
+    ("deps-osv", "osv-scanner scan source --allow-no-lockfiles -r ."),
     (
         "sast-semgrep",
         "semgrep scan --config p/default --error --metrics=off "

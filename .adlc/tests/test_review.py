@@ -42,6 +42,31 @@ def building_run(tmp_path: Path, changed: str = "src/hello.py") -> tuple[Path, s
     return repo, run_id
 
 
+def to_landing(repo: Path, run_id: str, tmp_path: Path) -> None:
+    """evaluating -> hardening -> (README test) -> landing."""
+    asf(repo, "run", "transition", run_id, "evaluating")
+    asf(repo, "run", "transition", run_id, "hardening")
+    blocked = asf(repo, "run", "transition", run_id, "landing", check=False)
+    assert "follow the README" in blocked.stderr
+    log = tmp_path / "readme.log"
+    log.write_text("followed README: setup, run, verify all worked\n", "utf-8")
+    asf(
+        repo,
+        "readme",
+        "record",
+        run_id,
+        "--provider",
+        "codex",
+        "--model",
+        "m",
+        "--result",
+        "pass",
+        "--log",
+        str(log),
+    )
+    asf(repo, "run", "transition", run_id, "landing")
+
+
 def findings(tmp_path: Path, *severities: str) -> str:
     path = tmp_path / "findings.json"
     path.write_text(
@@ -102,8 +127,7 @@ def test_review_loop_reaches_landing_only_after_a_clean_strong_round(
     entry = json.loads(strong.stdout)
     assert (entry["round"], entry["verdict"], entry["cap"]) == (3, "clean", 3)
     assert entry["follow_ups"] == [{"severity": "P3", "title": "P3 issue"}]
-    for target in ("evaluating", "hardening", "landing"):
-        asf(repo, "run", "transition", run_id, target)
+    to_landing(repo, run_id, tmp_path)
     reviews = manifest(repo, run_id)["reviews"]
     assert [item["verdict"] for item in reviews] == ["blocking", "clean-light", "clean"]
 

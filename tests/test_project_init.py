@@ -44,6 +44,7 @@ def test_init_installs_the_core_with_the_projects_gates(tmp_path: Path) -> None:
     assert [gate["name"] for gate in baseline["required_gates"]] == [
         "tests",
         "secrets-tree",
+        "deps-osv",
         "sast-semgrep",
     ]
     workflow = (project / ".github" / "workflows" / "adlc.yml").read_text()

@@ -1,6 +1,6 @@
 # ASF Constitution
 
-Version: 1.0.0
+Version: 1.1.0
 
 Every ASF agent loads this file before it acts. A consuming project inherits it
 at bootstrap. A project may add articles (with new numbers) but cannot remove or
@@ -146,3 +146,11 @@ Check: technical for run manifests (`governance.controls` must state enforcement
 Rule: A failure that can recur is recorded as a lesson. Recurring lessons may
 become tests, evals, playbooks or rules, but only by making checks stricter.
 Check: procedural (`retrospect-it`).
+
+## A20. The base branch is protected
+
+Rule: The base branch of a repository built with ASF requires a pull request and
+green CI checks, and refuses force-pushes and deletion, for administrators too.
+Every merge carries a signed attestation from `asf land`.
+Check: technical (`asf github protect` sets branch protection, and `asf audit`
+reports every merge without a valid attestation).

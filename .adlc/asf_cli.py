@@ -17,6 +17,7 @@ from pathlib import Path
 
 import attest
 import evidence
+import governance
 import holdouts
 import landing
 import sandbox
@@ -268,6 +269,40 @@ def audit(args: argparse.Namespace) -> int:
         raise EvidenceError(str(error)) from error
     print(json.dumps(report, indent=2, sort_keys=True))
     return EXIT_FAILED if report["gaps"] else 0
+
+
+def readme_record(args: argparse.Namespace) -> int:
+    entry = governance.readme_record(
+        _root(args),
+        Path.cwd(),
+        args.run_id,
+        args.provider,
+        args.model,
+        args.result == "pass",
+        Path(args.file),
+    )
+    print(json.dumps(entry, indent=2, sort_keys=True))
+    return 0
+
+
+def github_protect(args: argparse.Namespace) -> int:
+    try:
+        branch = load_config(_root(args)).base_branch
+    except ConfigError as error:
+        raise EvidenceError(str(error)) from error
+    checks = args.check or governance.workflow_jobs(Path.cwd())
+    print(json.dumps(governance.protect(Path.cwd(), branch, checks), indent=2))
+    return 0
+
+
+def lesson_recurring(args: argparse.Namespace) -> int:
+    groups = governance.recurring(_root(args), args.min)
+    for group in groups:
+        if args.propose:
+            path = governance.propose(Path.cwd(), group, args.open_pr)
+            group["proposal"] = str(path.relative_to(Path.cwd()))
+    print(json.dumps(groups, indent=2, sort_keys=True))
+    return 0
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -645,6 +680,37 @@ def build_parser() -> argparse.ArgumentParser:
     lesson_status.add_argument("--decision-evidence", required=True)
     lesson_status.add_argument("--reason", required=True)
     lesson_status.set_defaults(handler=_wrap(evidence.lesson_status_command))
+    lesson_again = lesson_commands.add_parser(
+        "recurring", help="lessons whose suggestion recurs across runs (§15.6)"
+    )
+    lesson_again.add_argument("--min", type=int, default=3)
+    lesson_again.add_argument(
+        "--propose", action="store_true", help=f"write {governance.PROPOSALS}/*.md"
+    )
+    lesson_again.add_argument(
+        "--open-pr", action="store_true", help="also open a draft PR for each"
+    )
+    lesson_again.set_defaults(handler=lesson_recurring)
+    readme = commands.add_parser("readme", help="the README test (A12)")
+    readme_commands = readme.add_subparsers(dest="readme_command", required=True)
+    readme_rec = readme_commands.add_parser(
+        "record", help="a fresh agent followed only the README; record the result"
+    )
+    readme_rec.add_argument("run_id")
+    readme_rec.add_argument("--provider", required=True)
+    readme_rec.add_argument("--model", required=True)
+    readme_rec.add_argument("--result", choices=("pass", "fail"), required=True)
+    readme_rec.add_argument("--log", dest="file", required=True)
+    readme_rec.set_defaults(handler=readme_record)
+    github = commands.add_parser("github", help="GitHub repository settings")
+    github_commands = github.add_subparsers(dest="github_command", required=True)
+    protect = github_commands.add_parser(
+        "protect", help="protect the base branch: PRs and CI required (A20)"
+    )
+    protect.add_argument(
+        "--check", action="append", help="required check (default: workflow jobs)"
+    )
+    protect.set_defaults(handler=github_protect)
 
     skills = commands.add_parser("skills", help="pinned external skills (§15.3)")
     skill_commands = skills.add_subparsers(dest="skills_command", required=True)
