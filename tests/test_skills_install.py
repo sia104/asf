@@ -20,6 +20,7 @@ ROLE_SKILLS = {
     "asf-debug",
     "asf-verify",
     "asf-review",
+    "asf-build",  # the Build mode skill
 }
 
 
