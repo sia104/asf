@@ -21,15 +21,18 @@ def run(*args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
 
 class WordCount(unittest.TestCase):
     def test_req_1_counts_a_file(self) -> None:
+        """REQ-1."""
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "words.txt"
             path.write_text("one two\nthree  four\n", encoding="utf-8")
             self.assertEqual(run(str(path)).stdout, "4\n")
 
     def test_req_2_counts_standard_input(self) -> None:
+        """REQ-2."""
         self.assertEqual(run(stdin="a b c").stdout, "3\n")
 
     def test_req_3_missing_file_exits_2(self) -> None:
+        """REQ-3."""
         result = run("/nonexistent/words.txt")
         self.assertEqual(result.returncode, 2)
         self.assertIn("no such file", result.stderr)

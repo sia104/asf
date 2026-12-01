@@ -45,3 +45,17 @@ def test_a_lesson_recurring_in_three_runs_becomes_a_proposal(tmp_path: Path) -> 
     path = governance.propose(tmp_path, group, open_pr=False)
     assert path == tmp_path / ".asf" / "proposals" / "test-test-empty-input.md"
     assert "Recurred in 3 runs" in path.read_text(encoding="utf-8")
+
+
+def test_eval_regressions_block_and_improvements_count() -> None:
+    import factory_eval
+
+    baseline = {"cli/full": True, "cli/review": True, "rest/full": False}
+    results = [
+        {"benchmark": "cli", "passed": True},
+        {"benchmark": "cli", "ablate": "review", "passed": False},
+        {"benchmark": "rest", "passed": True},
+    ]
+    report = factory_eval.compare(baseline, results)
+    assert report["regressions"] == ["cli/review"]
+    assert report["improvements"] == ["rest/full"]

@@ -1,0 +1,2 @@
+{"verify": "python3 -m unittest discover -s tests",
+ "evaluate": {"command": "python3 wc.py {sample}", "files": {"sample": "the quick brown fox\n"}, "stdout": "4\n"}}

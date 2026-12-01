@@ -83,21 +83,6 @@ def test_installed_asf_command_dispatches_to_project_core(tmp_path: Path) -> Non
     )
 
 
-@pytest.mark.parametrize(
-    ("command", "step"),
-    [
-        (("eval",), 7),
-    ],
-)
-def test_unimplemented_commands_never_pass(
-    tmp_path: Path, command: tuple[str, ...], step: int
-) -> None:
-    project = make_project(tmp_path)
-    result = run(asf_executable(), *command, cwd=project)
-    assert result.returncode == 3
-    assert f"not implemented (step {step})" in result.stderr
-
-
 def test_module_entry_point_and_explicit_project_root(tmp_path: Path) -> None:
     project = make_project(tmp_path)
     result = run(

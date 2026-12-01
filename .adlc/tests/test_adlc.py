@@ -982,22 +982,6 @@ def test_lessons_require_a_finished_run_and_human_status(tmp_path: Path) -> None
     assert record["automatically_applied"] is False
 
 
-@pytest.mark.parametrize(
-    ("command_args", "step"),
-    [
-        (("eval",), 7),
-        (("--project-root", ".", "eval", "--all"), 7),
-    ],
-)
-def test_later_step_commands_exit_non_zero(
-    tmp_path: Path, command_args: tuple[str, ...], step: int
-) -> None:
-    repo = make_repository(tmp_path)
-    result = asf(repo, *command_args, check=False)
-    assert result.returncode == 3
-    assert f"not implemented (step {step})" in result.stderr
-
-
 # --- executed gates only ----------------------------------------------------------
 
 

@@ -1,0 +1,5 @@
+{"tasks": [
+  {"id": "T1", "title": "todo API", "reqs": ["REQ-1", "REQ-2", "REQ-3", "REQ-4", "REQ-5"],
+   "depends_on": [], "owned_files": ["app.py", "tests/test_api.py", "README.md"],
+   "done": ["`python3 -m unittest discover -s tests` passes", "README documents run and verify"]}
+]}

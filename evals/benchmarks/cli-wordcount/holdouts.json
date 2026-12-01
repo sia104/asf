@@ -1,0 +1,8 @@
+[
+  {"id": "H1", "reqs": ["REQ-1"], "kind": "cli", "command": "python3 wc.py {dir}/in.txt",
+   "files": {"in.txt": "alpha  beta\n\ngamma\tdelta epsilon\n"}, "expect": {"exit": 0, "stdout": "5\n"}},
+  {"id": "H2", "reqs": ["REQ-2"], "kind": "cli", "command": "python3 wc.py",
+   "stdin": "one\ntwo three", "expect": {"exit": 0, "stdout": "3\n"}},
+  {"id": "H3", "reqs": ["REQ-3"], "kind": "cli", "command": "python3 wc.py {dir}/absent.txt",
+   "expect": {"exit": 2, "stderr_contains": "no such file"}}
+]

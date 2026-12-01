@@ -1,0 +1,15 @@
+[
+  {"id": "H1", "reqs": ["REQ-1", "REQ-5"], "kind": "http", "start": "python3 app.py --port {port}",
+   "requests": [{"path": "/health", "expect": {"status": 200, "json": {"status": "ok"}}}]},
+  {"id": "H2", "reqs": ["REQ-2", "REQ-3"], "kind": "http", "start": "python3 app.py --port {port}",
+   "requests": [
+     {"method": "POST", "path": "/todos", "body": {"title": "buy milk"},
+      "expect": {"status": 201, "json": {"id": 1, "title": "buy milk", "done": false}}},
+     {"method": "POST", "path": "/todos", "body": {"title": "walk"}, "expect": {"status": 201}},
+     {"path": "/todos", "expect": {"status": 200, "json": [
+       {"id": 1, "title": "buy milk", "done": false}, {"id": 2, "title": "walk", "done": false}]}}]},
+  {"id": "H3", "reqs": ["REQ-4"], "kind": "http", "start": "python3 app.py --port {port}",
+   "requests": [
+     {"method": "POST", "path": "/todos", "body": {"title": "  "}, "expect": {"status": 400}},
+     {"method": "POST", "path": "/todos", "body": {"name": "x"}, "expect": {"status": 400}}]}
+]

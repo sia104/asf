@@ -1,18 +1,26 @@
 # Factory evals
 
-`run_cli_benchmark.py` is the step-2 end-to-end benchmark (§13). It builds the
-word-count CLI in `cli-wordcount/` through every Build stage in a throwaway
-project with a local `origin`, from `intake` to `closed`, using the real `asf` core:
+`asf eval` runs the suite and compares it with `evals/baseline.json`. A result that
+passed in the baseline and fails now is a regression, and a factory change with a
+regression does not land (P7). `asf eval --update-baseline` records the new
+results, but only when nothing regressed. The suite also runs nightly
+(`.github/workflows/nightly-evals.yml`).
 
 ```sh
-python3 evals/run_cli_benchmark.py            # prints a JSON summary, exit 0 on success
-python3 evals/run_cli_benchmark.py --workdir /tmp/asf-eval   # keep the project
+python3 evals/run_benchmarks.py --all                 # every benchmark and ablation
+python3 evals/run_benchmarks.py --benchmark rest-todo --ablate holdouts --workdir /tmp/e
 ```
 
-It checks the factory's plumbing, not an agent. The reference solution stands in
-for the implementer, canned verdicts stand in for the Codex reviewer, and a fake
-`gh` stands in for GitHub. The fake `gh` reports CI by running the project's tests,
-and merges by fast-forwarding `origin/master`. The script answers the human's
-challenge for the go and the merge on a pseudo-terminal. A real agent run uses the
-`asf-build` skill with the same commands. `tests/test_evals.py` runs this benchmark
-in CI.
+- **Benchmarks** (`evals/benchmarks/<name>/`): a spec, a plan, tasks, sealed holdouts
+  and a reference solution. `cli-wordcount` is a CLI and `rest-todo` an HTTP API.
+  Each one is built from `intake` to `closed` by the real `asf` core in a throwaway
+  project: spec lint, plan check, the red check and sealing, gates, two review
+  rounds, holdout evaluation (3×), the README test, a signed `asf land` with a merge
+  commit, and `asf audit` with no gaps.
+- **Ablations** remove one harness part (`gates`, `review`, `holdouts`, `readme`,
+  `signing` or `human`) and pass only if the factory then blocks the run. They show
+  that each part is load-bearing.
+- The suite checks plumbing, not agents. Reference solutions stand in for the
+  implementer, canned verdicts for the reviewers, and a fake `gh` for GitHub (CI is
+  the project's tests on the pushed head). Specs for real agent runs (AC1: a web UI,
+  a mobile screen and a bug fix) are in `evals/specs/`.
