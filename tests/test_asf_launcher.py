@@ -86,7 +86,6 @@ def test_installed_asf_command_dispatches_to_project_core(tmp_path: Path) -> Non
 @pytest.mark.parametrize(
     ("command", "step"),
     [
-        (("holdout", "seal"), 3),
         (("eval",), 7),
         (("audit",), 4),
     ],

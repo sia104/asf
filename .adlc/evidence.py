@@ -1716,6 +1716,23 @@ def ensure_clean_review(manifest: dict[str, Any], project_root: Path) -> None:
         raise EvidenceError("the clean review was for a different tree; review again")
 
 
+def ensure_holdouts_passed(manifest: dict[str, Any], project_root: Path) -> None:
+    """When holdouts were sealed, the latest evaluation passed for this tree."""
+    if not manifest.get("holdouts"):
+        return
+    evaluations = manifest.get("evaluations") or []
+    state = repository_state(project_root)
+    if not evaluations or not evaluations[-1]["passed"]:
+        raise EvidenceError(
+            "the holdout evaluation has not passed; run `asf holdout eval`"
+        )
+    if (evaluations[-1]["head"], evaluations[-1]["working_tree_fingerprint"]) != (
+        state["head"],
+        state["working_tree_fingerprint"],
+    ):
+        raise EvidenceError("the holdout evaluation was for a different tree")
+
+
 def ensure_unsealed_tier_allows_landing(
     manifest: dict[str, Any], root: Path, project_root: Path
 ) -> None:
@@ -1904,6 +1921,7 @@ def enforce_transition(
         if current == "reviewing" and target == "evaluating":
             ensure_clean_review(manifest, project_root)
         if current == "evaluating" and target == "hardening":
+            ensure_holdouts_passed(manifest, project_root)
             ensure_unsealed_tier_allows_landing(manifest, root, project_root)
         if current == "hardening" and target == "landing":
             # Harden scans are the required gates (gitleaks and Semgrep where
@@ -1923,7 +1941,9 @@ def enforce_transition(
         if current == "sealing" and target == "building":
             # §6.2: interactive runs on the Mac cannot seal holdouts; they are
             # tagged unsealed and land only at the low tier.
-            manifest["holdout"] = "unsealed"
+            sandboxed = (manifest.get("execution") or {}).get("sandbox") is True
+            sealed = bool(manifest.get("holdouts")) and sandboxed
+            manifest["holdout"] = "sealed" if sealed else "unsealed"
         if current == "awaiting-go" and target == "planning":
             specification = specification_matches(project_root, manifest)
             go = human_decision_for_visit(manifest, "go", state)

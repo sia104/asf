@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import evidence
+import holdouts
 import landing
 from adlc_config import ConfigError, load_config
 from evidence import EvidenceError
@@ -37,7 +38,6 @@ EXIT_NOT_IMPLEMENTED = 3
 CORE_DIRECTORY = ".adlc"
 
 NOT_IMPLEMENTED: dict[tuple[str, ...], int] = {
-    ("holdout", "seal"): 3,
     ("audit",): 4,
     ("eval",): 7,
 }
@@ -191,6 +191,18 @@ def gates_add(args: argparse.Namespace) -> int:
         raise EvidenceError(f"cannot add the gate: {error}") from error
     print(f"gate {args.name} added")
     return 0
+
+
+def holdout_seal(args: argparse.Namespace) -> int:
+    count = holdouts.seal(_root(args), Path.cwd(), args.run_id, Path(args.file))
+    print(f"{count} holdout scenarios sealed")
+    return 0
+
+
+def holdout_evaluate(args: argparse.Namespace) -> int:
+    outcome = holdouts.evaluate(_root(args), Path.cwd(), args.run_id)
+    print(json.dumps(outcome, indent=2, sort_keys=True))
+    return 0 if outcome["passed"] else EXIT_FAILED
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -625,7 +637,19 @@ def build_parser() -> argparse.ArgumentParser:
     review_rec.set_defaults(handler=review_record)
     holdout = commands.add_parser("holdout", help="sealed holdout scenarios")
     holdout_commands = holdout.add_subparsers(dest="holdout_command", required=True)
-    _stub(holdout_commands, ("holdout", "seal"), "seal holdout scenarios")
+    seal = holdout_commands.add_parser(
+        "seal",
+        help="check REQ coverage and the red check, then move scenarios into the "
+        "sealed store",
+    )
+    seal.add_argument("run_id")
+    seal.add_argument("--scenarios", dest="file", required=True)
+    seal.set_defaults(handler=holdout_seal)
+    holdout_eval = holdout_commands.add_parser(
+        "eval", help="run every sealed scenario through the real interface, 3 times"
+    )
+    holdout_eval.add_argument("run_id")
+    holdout_eval.set_defaults(handler=holdout_evaluate)
     _stub(commands, ("eval",), "run the factory eval suite")
     land_parser = commands.add_parser(
         "land",
