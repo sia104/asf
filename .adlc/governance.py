@@ -71,8 +71,11 @@ def readme_record(
 def workflow_jobs(project_root: Path) -> list[str]:
     jobs: list[str] = []
     for workflow in sorted((project_root / ".github" / "workflows").glob("*.y*ml")):
+        text = workflow.read_text(encoding="utf-8")
+        if "pull_request" not in text:
+            continue  # a scheduled workflow never reports on a pull request
         inside = False
-        for line in workflow.read_text(encoding="utf-8").splitlines():
+        for line in text.splitlines():
             if line.startswith("jobs:"):
                 inside = True
             elif line and not line.startswith(" "):
