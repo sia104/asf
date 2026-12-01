@@ -37,6 +37,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from adlc_config import ConfigError, load_config
+from constitution import constitution_weakening, inherited_weakening, ref_weakening
 from gitops import GitOpsError, bootstrap_project
 from human import HumanConfirmationError, confirm_human
 from lifecycle import (
@@ -870,7 +871,31 @@ def create_run(args: argparse.Namespace) -> None:
                 "by `asf run new` (a public repository, or an existing origin whose "
                 "visibility cannot be verified); publish the base branch explicitly"
             )
-        bootstrap_project(project_root, config)
+        # The inherited articles are checked before bootstrap can commit or
+        # publish anything, so a weakened constitution never reaches the base.
+        inherited = inherited_weakening(project_root, root)
+        if inherited:
+            raise EvidenceError(
+                f"the constitution is weakened ({'; '.join(inherited)}); "
+                "nothing was committed or published"
+            )
+
+        def constitution_before_publish() -> None:
+            # The staged and committed constitution (after Git attributes and
+            # filters) must keep the inherited articles before anything is pushed.
+            # The base branch is what gets pushed, and it may differ from HEAD.
+            findings = constitution_weakening(project_root, [], root) + ref_weakening(
+                project_root, f"refs/heads/{config.base_branch}", root
+            )
+            if findings:
+                raise EvidenceError(
+                    f"the constitution is weakened ({'; '.join(findings)}); "
+                    "nothing was published"
+                )
+
+        bootstrap_project(
+            project_root, config, before_publish=constitution_before_publish
+        )
     except (ConfigError, GitOpsError) as error:
         raise EvidenceError(str(error)) from error
 
