@@ -25,6 +25,10 @@ again, then `asf run resume RUN`. Never switch to a paid API.
    This is their single touchpoint before landing.
 1. **Plan.** `asf run transition RUN planning`, then run `asf-plan`.
    `asf plan check spec/<feature>/spec.md` must pass.
+   Once the stack is chosen, add the product's verify gate (format, lint, types
+   and tests) with `asf gates add NAME "COMMAND"`, for example
+   `asf gates add tests "uv run pytest"`. Each gate is one command line with no
+   shell features. `asf gate run` then runs it, and so does CI.
 2. **Seal.** `asf run transition RUN sealing`, then create the feature branch and
    run `asf run transition RUN building`. Mac runs are `holdout: unsealed` (§6.2), so
    only low-tier changes can land. Escalate a high-tier change.

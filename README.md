@@ -1,5 +1,7 @@
 # ADLC
 
+**New here? Start with [QUICKSTART.md](QUICKSTART.md).**
+
 Canonical reusable **AI-assisted Application Development Life Cycle (ADLC)**.
 
 Current version: **V0.6**
