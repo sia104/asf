@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from adlc_bootstrap.cli import (
+from asf.bootstrap import (
     BootstrapError,
     install_from_checkout,
 )
@@ -15,32 +15,32 @@ def make_source(tmp_path: Path) -> Path:
     source = tmp_path / "source"
 
     (source / "bootstrap").mkdir(parents=True)
-    (source / ".adlc" / "evidence").mkdir(parents=True)
-    (source / ".codex" / "skills" / "spec-it").mkdir(parents=True)
+    (source / ".asf" / "evidence").mkdir(parents=True)
+    (source / ".codex" / "skills" / "retrospect-it").mkdir(parents=True)
     (source / ".github" / "workflows").mkdir(parents=True)
 
-    (source / ".adlc" / "VERSION").write_text(
+    (source / ".asf" / "VERSION").write_text(
         "V0.6\n",
         encoding="utf-8",
     )
 
-    (source / ".adlc" / "runtime.txt").write_text(
+    (source / ".asf" / "runtime.txt").write_text(
         "runtime\n",
         encoding="utf-8",
     )
 
-    (source / ".adlc" / "evidence" / "private.txt").write_text(
+    (source / ".asf" / "evidence" / "private.txt").write_text(
         "do not copy\n",
         encoding="utf-8",
     )
 
-    (source / ".codex" / "skills" / "spec-it" / "SKILL.md").write_text(
+    (source / ".codex" / "skills" / "retrospect-it" / "SKILL.md").write_text(
         "skill\n",
         encoding="utf-8",
     )
 
-    (source / ".github" / "workflows" / "adlc.yml").write_text(
-        "name: ADLC\n",
+    (source / ".github" / "workflows" / "asf.yml").write_text(
+        "name: ASF\n",
         encoding="utf-8",
     )
 
@@ -53,8 +53,8 @@ def make_source(tmp_path: Path) -> Path:
         "schema_version": "1.0",
         "managed_paths": [
             {
-                "source": ".adlc",
-                "destination": ".adlc",
+                "source": ".asf",
+                "destination": ".asf",
                 "exclude": [
                     "evidence/**",
                     "install.json",
@@ -65,8 +65,8 @@ def make_source(tmp_path: Path) -> Path:
                 "destination": ".codex/skills",
             },
             {
-                "source": ".github/workflows/adlc.yml",
-                "destination": ".github/workflows/adlc.yml",
+                "source": ".github/workflows/asf.yml",
+                "destination": ".github/workflows/asf.yml",
             },
             {
                 "source": "AGENTS.md",
@@ -74,8 +74,8 @@ def make_source(tmp_path: Path) -> Path:
             },
         ],
         "gitignore_entries": [
-            ".adlc/evidence/",
-            ".adlc/.venv/",
+            ".asf/evidence/",
+            ".asf/.venv/",
         ],
     }
 
@@ -91,24 +91,24 @@ def install(source: Path, target: Path) -> dict[str, object]:
     return install_from_checkout(
         source,
         target,
-        source_repository="https://example.invalid/ADLC.git",
+        source_repository="https://example.invalid/asf.git",
         source_ref="v0.6.0",
         source_commit="abc123",
     )
 
 
-def test_installs_reusable_adlc(tmp_path: Path) -> None:
+def test_installs_the_asf_core(tmp_path: Path) -> None:
     source = make_source(tmp_path)
     target = tmp_path / "project"
 
     record = install(source, target)
 
-    assert (target / ".adlc" / "VERSION").read_text().strip() == "V0.6"
+    assert (target / ".asf" / "VERSION").read_text().strip() == "V0.6"
     assert (target / "AGENTS.md").exists()
-    assert (target / ".codex" / "skills" / "spec-it" / "SKILL.md").exists()
-    assert (target / ".github" / "workflows" / "adlc.yml").exists()
+    assert (target / ".codex" / "skills" / "retrospect-it" / "SKILL.md").exists()
+    assert (target / ".github" / "workflows" / "asf.yml").exists()
 
-    assert not (target / ".adlc" / "evidence" / "private.txt").exists()
+    assert not (target / ".asf" / "evidence" / "private.txt").exists()
 
     assert record["source_ref"] == "v0.6.0"
 
@@ -119,9 +119,9 @@ def test_records_install_provenance(tmp_path: Path) -> None:
 
     install(source, target)
 
-    data = json.loads((target / ".adlc" / "install.json").read_text(encoding="utf-8"))
+    data = json.loads((target / ".asf" / "install.json").read_text(encoding="utf-8"))
 
-    assert data["adlc_version"] == "V0.6"
+    assert data["core_version"] == "V0.6"
     assert data["source_commit"] == "abc123"
     assert data["source_ref"] == "v0.6.0"
     assert data["managed_files"]
@@ -142,7 +142,7 @@ def test_conflicting_existing_file_blocks_install(
     with pytest.raises(BootstrapError):
         install(source, target)
 
-    assert not (target / ".adlc" / "VERSION").exists()
+    assert not (target / ".asf" / "VERSION").exists()
 
     assert (target / "AGENTS.md").read_text(encoding="utf-8") == "user-owned contents\n"
 
@@ -161,7 +161,7 @@ def test_identical_existing_file_is_allowed(
 
     install(source, target)
 
-    assert (target / ".adlc" / "VERSION").exists()
+    assert (target / ".asf" / "VERSION").exists()
 
 
 def test_gitignore_is_extended_without_overwrite(
@@ -181,8 +181,8 @@ def test_gitignore_is_extended_without_overwrite(
     contents = (target / ".gitignore").read_text(encoding="utf-8")
 
     assert "dist/" in contents
-    assert ".adlc/evidence/" in contents
-    assert ".adlc/.venv/" in contents
+    assert ".asf/evidence/" in contents
+    assert ".asf/.venv/" in contents
 
 
 def test_second_init_is_blocked(tmp_path: Path) -> None:

@@ -1,7 +1,7 @@
 approved specifications are authoritative
 load CONSTITUTION.md before acting; every ruling cites the article it relies on
 do not silently change requirements
-keep product requirements separate from reusable ADLC governance
+keep product requirements separate from reusable ASF governance
 prefer deterministic software/checks where appropriate
 user-runnable software must include concise setup/run documentation sufficient to install, launch, and verify the application
 verification should cover the real user execution path where practical, not only internal/unit behaviour; this may include real process startup, HTTP access, and end-to-end UI behaviour where relevant

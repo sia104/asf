@@ -19,7 +19,7 @@ You are the implementer for **one task** (Build stage 3, specification §6.1). L
   (CLI, HTTP, UI) where practical (A3). They never check private details or
   restate the implementation.
 - Never edit protected paths: acceptance tests, holdouts, gates
-  (`.adlc/quality-gates.json`, `.asf/`, CI workflows), the specification,
+  (`.asf/quality-gates.json`, `.asf/`, CI workflows), the specification,
   `CONSTITUTION.md` or factory code. Never weaken a gate (A9).
 - Keep the change within the size budget (default 600 changed lines, excluding
   lockfiles). If it will not fit, stop and ask for the task to be split.

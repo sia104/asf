@@ -1,6 +1,6 @@
 # ASF Constitution
 
-Version: 1.1.0
+Version: 1.2.0
 
 Every ASF agent loads this file before it acts. A consuming project inherits it
 at bootstrap. A project may add articles (with new numbers) but cannot remove or
@@ -74,7 +74,7 @@ Check: technical for the frozen specification hash (`asf spec record`).
 ## A9. Quality gates are never weakened
 
 Rule: No deterministic quality gate is weakened, removed, bypassed or made less
-strict without explicit human approval. This includes `.adlc/quality-gates.json`,
+strict without explicit human approval. This includes `.asf/quality-gates.json`,
 the gate workflow, protected tool settings and this constitution.
 Check: technical (weakening is a hard error compared against the base branch).
 

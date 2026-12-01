@@ -1,1 +1,0 @@
-"""ADLC bootstrap installer."""

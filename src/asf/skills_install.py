@@ -98,7 +98,7 @@ def validate_skill(directory: Path) -> None:
 
 
 def _external_lock_issues(factory_root: Path) -> list[str]:
-    module_path = factory_root / ".adlc" / "external_skills.py"
+    module_path = factory_root / ".asf" / "external_skills.py"
     spec = importlib.util.spec_from_file_location("asf_external_skills", module_path)
     if spec is None or spec.loader is None:
         raise InstallError(f"cannot load {module_path}")

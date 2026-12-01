@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT / ".adlc"))
+sys.path.insert(0, str(PROJECT_ROOT / ".asf"))
 
 from constitution import article_digests, load_constitution  # noqa: E402
 from external_skills import LOCK_FILE, lock_issues  # noqa: E402
@@ -40,7 +40,7 @@ def test_factory_workflow_keeps_every_default() -> None:
     [
         ("tests/test_asf_launcher.py", HIGH),
         ("src/asf/launcher.py", HIGH),
-        ("src/adlc_bootstrap/cli.py", HIGH),
+        ("src/asf/bootstrap.py", HIGH),
         ("specs/asf-v1.md", HIGH),
         ("pyproject.toml", HIGH),
         ("uv.lock", HIGH),
@@ -53,11 +53,11 @@ def test_factory_repository_paths(path: str, tier: str) -> None:
 
 
 def test_factory_defaults_to_private_and_ships_its_constitution() -> None:
-    config = json.loads((PROJECT_ROOT / ".adlc" / "config.json").read_text())
+    config = json.loads((PROJECT_ROOT / ".asf" / "config.json").read_text())
     assert config["repository_visibility"] == "private"
     # The core's inherited article digests must match the factory constitution.
     shipped = json.loads(
-        (PROJECT_ROOT / ".adlc" / "defaults" / "constitution-articles.json").read_text()
+        (PROJECT_ROOT / ".asf" / "defaults" / "constitution-articles.json").read_text()
     )
     factory = load_constitution(PROJECT_ROOT)
     assert shipped["version"] == factory.version

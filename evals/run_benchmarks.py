@@ -37,9 +37,12 @@ from pathlib import Path
 
 FACTORY = Path(__file__).resolve().parents[1]
 BENCHMARKS = FACTORY / "evals" / "benchmarks"
+sys.path.insert(0, str(FACTORY / ".asf"))
+from project_gates import core_copy_ignore  # noqa: E402
+
 PARTS = ("gates", "review", "holdouts", "readme", "signing", "human")
 FEATURE = "feature/benchmark"
-WORKFLOW = """name: ADLC
+WORKFLOW = """name: ASF
 on: [push]
 jobs:
   verify:
@@ -125,7 +128,7 @@ def run(env: dict[str, str], cwd: Path, *args: str) -> str:
 
 
 def asf(env: dict[str, str], project: Path, *args: str) -> str:
-    return run(env, project, sys.executable, ".adlc/asf_cli.py", *args)
+    return run(env, project, sys.executable, ".asf/asf_cli.py", *args)
 
 
 def asf_as_human(
@@ -135,7 +138,7 @@ def asf_as_human(
     pid, descriptor = pty.fork()
     if pid == 0:  # child
         os.chdir(project)
-        os.execve(sys.executable, [sys.executable, ".adlc/asf_cli.py", *args], env)
+        os.execve(sys.executable, [sys.executable, ".asf/asf_cli.py", *args], env)
     output, answered, deadline = b"", False, time.monotonic() + 300
     while time.monotonic() < deadline:
         if not select.select([descriptor], [], [], 1)[0]:
@@ -164,19 +167,19 @@ def new_project(work: Path, env: dict[str, str], gate: str, sign: bool) -> Path:
     project = work / "project"
     project.mkdir()
     shutil.copytree(
-        FACTORY / ".adlc",
-        project / ".adlc",
-        ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
+        FACTORY / ".asf",
+        project / ".asf",
+        ignore=core_copy_ignore(FACTORY / ".asf"),
     )
     for name in (".codex", ".github"):
         shutil.copytree(FACTORY / name, project / name)
     for name in ("AGENTS.md", "CONSTITUTION.md", ".gitignore"):
         shutil.copy2(FACTORY / name, project / name)
-    (project / ".adlc" / "quality-gates.json").write_text(
+    (project / ".asf" / "quality-gates.json").write_text(
         json.dumps(
             {
                 "schema_version": "1.0",
-                "workflow": ".github/workflows/adlc.yml",
+                "workflow": ".github/workflows/asf.yml",
                 "required_commands": [gate],
                 "required_gates": [
                     {"name": "verify", "command": gate, "execution_mode": "argv"}
@@ -186,7 +189,7 @@ def new_project(work: Path, env: dict[str, str], gate: str, sign: bool) -> Path:
         ),
         encoding="utf-8",
     )
-    (project / ".github" / "workflows" / "adlc.yml").write_text(
+    (project / ".github" / "workflows" / "asf.yml").write_text(
         WORKFLOW.format(gate=gate), "utf-8"
     )
     (project / "tests").mkdir()
@@ -421,7 +424,7 @@ def build(name: str, work: Path, ablate: str | None) -> dict[str, object]:
             "error": "the run landed without this part; it is not load-bearing",
         }
     manifest = json.loads(
-        (project / ".adlc" / "evidence" / "runs" / run_id / "manifest.json").read_text()
+        (project / ".asf" / "evidence" / "runs" / run_id / "manifest.json").read_text()
     )
     return {
         "benchmark": name,

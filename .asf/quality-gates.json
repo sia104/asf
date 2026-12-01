@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0",
+  "workflow": ".github/workflows/asf.yml",
+  "required_commands": [
+    "uv sync --project .asf --frozen --extra dev",
+    "uv run --project .asf --frozen pytest .asf/tests",
+    "uv run --project .asf --frozen ruff check .asf",
+    "uv run --project .asf --frozen mypy .asf/evidence.py .asf/lifecycle.py .asf/preflight.py .asf/core_config.py .asf/gitops.py",
+    "uv run --project .asf --frozen mypy --config-file .asf/pyproject.toml .asf/evidence.py .asf/lifecycle.py .asf/preflight.py .asf/core_config.py .asf/gitops.py .asf/asf_cli.py .asf/risk.py .asf/human.py",
+    "uv run --project .asf --frozen ruff format --check .asf"
+  ],
+  "required_gates": [
+    {
+      "name": "sync-asf-core",
+      "command": "uv sync --project .asf --frozen --extra dev",
+      "execution_mode": "argv"
+    },
+    {
+      "name": "test-asf-core",
+      "command": "uv run --project .asf --frozen pytest .asf/tests",
+      "execution_mode": "argv"
+    },
+    {
+      "name": "lint-asf-core",
+      "command": "uv run --project .asf --frozen ruff check .asf",
+      "execution_mode": "argv"
+    },
+    {
+      "name": "typecheck-asf-core",
+      "command": "uv run --project .asf --frozen mypy .asf/evidence.py .asf/lifecycle.py .asf/preflight.py .asf/core_config.py .asf/gitops.py",
+      "execution_mode": "argv"
+    },
+    {
+      "name": "typecheck-asf-core",
+      "command": "uv run --project .asf --frozen mypy --config-file .asf/pyproject.toml .asf/evidence.py .asf/lifecycle.py .asf/preflight.py .asf/core_config.py .asf/gitops.py .asf/asf_cli.py .asf/risk.py .asf/human.py",
+      "execution_mode": "argv"
+    },
+    {
+      "name": "format-asf-core",
+      "command": "uv run --project .asf --frozen ruff format --check .asf",
+      "execution_mode": "argv"
+    },
+    {
+      "name": "secrets-history",
+      "command": "gitleaks git --no-banner --redact --exit-code 1 .",
+      "execution_mode": "argv"
+    },
+    {
+      "name": "secrets-tree",
+      "command": "gitleaks dir --no-banner --redact --exit-code 1 .",
+      "execution_mode": "argv"
+    },
+    {
+      "name": "sast-semgrep",
+      "command": "semgrep scan --config p/default --error --metrics=off --disable-version-check --quiet --exclude=skills/external/impeccable/scripts/live-browser.js --exclude=skills/external/impeccable/scripts/live-browser-ignores.js --exclude=skills/external/impeccable/scripts/modern-screenshot.umd.js .",
+      "execution_mode": "argv"
+    },
+    {
+      "name": "deps-osv",
+      "command": "osv-scanner scan source --allow-no-lockfiles -r .",
+      "execution_mode": "argv"
+    }
+  ],
+  "required_fragments": {
+    ".asf/pyproject.toml": [
+      "select = [\"E4\", \"E7\", \"E9\", \"F\", \"I\", \"UP\", \"B\"]",
+      "check_untyped_defs = true",
+      "warn_unused_ignores = true",
+      "strict = true"
+    ]
+  }
+}

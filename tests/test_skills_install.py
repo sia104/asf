@@ -36,8 +36,8 @@ def factory_copy(tmp_path: Path) -> Path:
     root = tmp_path / "factory"
     shutil.copytree(PROJECT_ROOT / "skills", root / "skills")
     shutil.copytree(
-        PROJECT_ROOT / ".adlc",
-        root / ".adlc",
+        PROJECT_ROOT / ".asf",
+        root / ".asf",
         ignore=shutil.ignore_patterns("evidence", "__pycache__", ".venv", ".*_cache"),
     )
     vendored = {

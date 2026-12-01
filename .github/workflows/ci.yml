@@ -1,4 +1,4 @@
-name: Canonical ADLC CI
+name: ASF CI
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
       - name: Check lock files are current
         run: |
           uv lock --check
-          uv lock --check --project .adlc
+          uv lock --check --project .asf
 
       - name: Sync bootstrap environment
         run: uv sync --frozen --extra dev
@@ -33,11 +33,11 @@ jobs:
       - name: Test bootstrap
         run: uv run --frozen pytest
 
-      - name: Sync ADLC runtime
-        run: uv sync --project .adlc --frozen --extra dev
+      - name: Sync the asf core
+        run: uv sync --project .asf --frozen --extra dev
 
-      - name: Test ADLC runtime
-        run: uv run --project .adlc --frozen pytest .adlc/tests
+      - name: Test the asf core
+        run: uv run --project .asf --frozen pytest .asf/tests
 
       - name: Ruff
         run: uv run --frozen ruff check .
@@ -48,16 +48,15 @@ jobs:
       - name: Mypy
         run: >
           uv run --frozen mypy
-          src/adlc_bootstrap
           src/asf
-          .adlc/evidence.py
-          .adlc/lifecycle.py
-          .adlc/preflight.py
-          .adlc/adlc_config.py
-          .adlc/gitops.py
-          .adlc/asf_cli.py
-          .adlc/risk.py
-          .adlc/human.py
+          .asf/evidence.py
+          .asf/lifecycle.py
+          .asf/preflight.py
+          .asf/core_config.py
+          .asf/gitops.py
+          .asf/asf_cli.py
+          .asf/risk.py
+          .asf/human.py
 
       - name: Smoke-test the asf entry point
         run: |
@@ -93,5 +92,5 @@ jobs:
 
       - name: Tamper suite in the builder sandbox
         run: |
-          uv sync --project .adlc --frozen --extra dev
-          uv run --project .adlc --frozen pytest -v .adlc/tests/test_sandbox.py
+          uv sync --project .asf --frozen --extra dev
+          uv run --project .asf --frozen pytest -v .asf/tests/test_sandbox.py
