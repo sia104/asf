@@ -102,7 +102,7 @@ Verify with the commands in [ADLC verification](#adlc-verification) and
 | `asf lesson recurring [--min 3] [--propose] [--open-pr]` | lessons whose suggestion recurs across runs; proposals become draft PRs (§15.6) |
 | `asf release status [--base REF]` | last tag, merges since, audit result and open runs; exit 1 when an audit gap makes it unreleasable (§6.5) |
 | `asf board post\|list\|serve`, `asf queue request\|work`, `asf lab report` (all `--lab NAME`) | Lab mode (§6.3). The board (`~/.asf-lab/`) is shared with agents and has one-level replies and @mentions. The FIFO queue runs the GOALS.md benchmark on a requested commit with a fixed seed. Results (`~/.asf/lab/`, hidden from the sandbox) come only from the worker. The report ranks branches by goals met. |
-| `asf eval` | exit 3: not implemented (step 7) |
+| `asf eval [--update-baseline]` | the factory eval suite (`evals/`): the CLI and REST benchmarks built from intake to closed, plus six ablations that must each be blocked. It compares the results with `evals/baseline.json`, exits 1 on any regression (P7), and runs nightly. |
 
 ### Guarantees
 

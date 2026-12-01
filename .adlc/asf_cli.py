@@ -1,8 +1,7 @@
 """The ``asf`` command line: the only writer of ASF run state.
 
-Commands that already have a hardened implementation are wired to it. Commands
-whose implementation belongs to a later delivery step exit non-zero with
-"not implemented (step N)" so that nothing passes silently.
+Every command of specification §13 steps 1-7 is implemented. A placeholder for
+future work would exit 3 with "not implemented", so that nothing passes silently.
 """
 
 from __future__ import annotations
@@ -17,6 +16,7 @@ from pathlib import Path
 
 import attest
 import evidence
+import factory_eval
 import governance
 import holdouts
 import lab
@@ -43,9 +43,8 @@ EXIT_FAILED = 1
 EXIT_NOT_IMPLEMENTED = 3
 CORE_DIRECTORY = ".adlc"
 
-NOT_IMPLEMENTED: dict[tuple[str, ...], int] = {
-    ("eval",): 7,
-}
+# Every command is implemented; a future placeholder exits 3, never passes.
+NOT_IMPLEMENTED: dict[tuple[str, ...], int] = {}
 
 
 def project_root_for(value: str | None) -> Path:
@@ -351,6 +350,12 @@ def lab_command(args: argparse.Namespace) -> int:
         raise EvidenceError(str(error)) from error
     print(json.dumps(value, indent=2, sort_keys=True))
     return 0
+
+
+def eval_suite(args: argparse.Namespace) -> int:
+    report = factory_eval.run_suite(Path.cwd(), _root(args), args.update_baseline)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return EXIT_FAILED if report["regressions"] or report["failed"] else 0
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -880,7 +885,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     holdout_eval.add_argument("run_id")
     holdout_eval.set_defaults(handler=holdout_evaluate)
-    _stub(commands, ("eval",), "run the factory eval suite")
+    eval_parser = commands.add_parser(
+        "eval", help="factory eval suite: benchmarks and ablations vs the baseline (P7)"
+    )
+    eval_parser.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="record the results as the baseline, only if nothing regressed",
+    )
+    eval_parser.set_defaults(handler=eval_suite)
     land_parser = commands.add_parser(
         "land",
         help="re-check the tier gates, require green CI, attest, and merge after "

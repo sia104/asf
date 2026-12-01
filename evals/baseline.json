@@ -1,0 +1,16 @@
+{
+  "cli-wordcount/full": true,
+  "cli-wordcount/gates": true,
+  "cli-wordcount/holdouts": true,
+  "cli-wordcount/human": true,
+  "cli-wordcount/readme": true,
+  "cli-wordcount/review": true,
+  "cli-wordcount/signing": true,
+  "rest-todo/full": true,
+  "rest-todo/gates": true,
+  "rest-todo/holdouts": true,
+  "rest-todo/human": true,
+  "rest-todo/readme": true,
+  "rest-todo/review": true,
+  "rest-todo/signing": true
+}
