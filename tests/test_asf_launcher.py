@@ -88,7 +88,6 @@ def test_installed_asf_command_dispatches_to_project_core(tmp_path: Path) -> Non
     [
         (("holdout", "seal"), 3),
         (("eval",), 7),
-        (("land",), 2),
         (("audit",), 4),
     ],
 )

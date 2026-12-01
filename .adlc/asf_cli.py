@@ -16,6 +16,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import evidence
+import landing
 from adlc_config import ConfigError, load_config
 from evidence import EvidenceError
 from external_skills import (
@@ -35,7 +36,6 @@ EXIT_NOT_IMPLEMENTED = 3
 CORE_DIRECTORY = ".adlc"
 
 NOT_IMPLEMENTED: dict[tuple[str, ...], int] = {
-    ("land",): 2,
     ("holdout", "seal"): 3,
     ("audit",): 4,
     ("eval",): 7,
@@ -149,6 +149,21 @@ def review_record(args: argparse.Namespace) -> int:
         args.implementer,
     )
     print(json.dumps(entry, indent=2, sort_keys=True))
+    return 0
+
+
+def land(args: argparse.Namespace) -> int:
+    record = landing.land(_root(args), Path.cwd(), args.run_id)
+    print(f"landed {args.run_id}: {record['pull_request']} at {record['head']}")
+    print(f"attestation sha256 {record['sha256']}")
+    return 0
+
+
+def retro_record(args: argparse.Namespace) -> int:
+    count = landing.retro_record(
+        _root(args), args.run_id, Path(args.file) if args.file else None, args.none
+    )
+    print(f"{count} lessons recorded" if count else "no lessons recorded")
     return 0
 
 
@@ -564,7 +579,26 @@ def build_parser() -> argparse.ArgumentParser:
     holdout_commands = holdout.add_subparsers(dest="holdout_command", required=True)
     _stub(holdout_commands, ("holdout", "seal"), "seal holdout scenarios")
     _stub(commands, ("eval",), "run the factory eval suite")
-    _stub(commands, ("land",), "land a change through its tier gates")
+    land_parser = commands.add_parser(
+        "land",
+        help="re-check the tier gates, require green CI, attest, and merge after "
+        "the human confirms",
+    )
+    land_parser.add_argument("run_id")
+    land_parser.set_defaults(handler=land)
+    retro = commands.add_parser("retro", help="the run's retrospective (§15.6)")
+    retro_commands = retro.add_subparsers(dest="retro_command", required=True)
+    retro_rec = retro_commands.add_parser(
+        "record", help="append lessons to lessons.jsonl, or record that there are none"
+    )
+    retro_rec.add_argument("run_id")
+    retro_rec.add_argument(
+        "--lessons",
+        dest="file",
+        help="JSON list of {failure, root_cause, fix, suggestion: {kind, text}}",
+    )
+    retro_rec.add_argument("--none", help="why this run produced no lessons")
+    retro_rec.set_defaults(handler=retro_record)
     _stub(commands, ("audit",), "audit base-branch attestations")
     return parser
 
