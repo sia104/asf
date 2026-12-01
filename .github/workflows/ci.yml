@@ -63,10 +63,10 @@ jobs:
         run: |
           uv run --frozen asf --help
           set +e
-          uv run --frozen asf audit
+          uv run --frozen asf run show no-such-run
           code=$?
           set -e
-          test "$code" -eq 3
+          test "$code" -eq 2
 
   sandbox:
     runs-on: ubuntu-24.04
