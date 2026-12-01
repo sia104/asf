@@ -14,7 +14,7 @@ and the Mac reaches it over Tailscale through a T3 Code environment link.
 3. Install T3 Code's server as a user service (`t3code.service`). Then link it
    from the Mac: T3 Code → Settings → Labs → Linked environments.
 4. `git clone https://github.com/sia104/asf ~/asf`, then
-   `uv tool install --from ~/asf adlc-bootstrap` and
+   `uv tool install --from ~/asf asf` and
    `asf-skills install --factory-root ~/asf`.
 5. Sign in Claude Code and Codex on the box. Runs wait for subscription windows
    to reset rather than using paid APIs.

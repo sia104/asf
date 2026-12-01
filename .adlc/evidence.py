@@ -371,11 +371,9 @@ def canonical_adlc_version(root: Path) -> str:
     try:
         version = version_path.read_text(encoding="utf-8").strip()
     except FileNotFoundError as error:
-        raise EvidenceError(
-            f"missing canonical ADLC version: {version_path}"
-        ) from error
+        raise EvidenceError(f"missing core version: {version_path}") from error
     if not version:
-        raise EvidenceError("canonical ADLC version is empty")
+        raise EvidenceError("the core version is empty")
     return version
 
 

@@ -1,13 +1,12 @@
 [project]
-name = "adlc-bootstrap"
-version = "0.6.0"
-description = "Bootstrap installer for the reusable ADLC"
+name = "asf"
+version = "1.0.0"
+description = "ASF: Autonomous Software Factory (the asf launcher, asf init and asf-skills)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
-adlc-bootstrap = "adlc_bootstrap.cli:main"
 asf = "asf.launcher:main"
 asf-skills = "asf.skills_install:main"
 

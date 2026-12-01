@@ -1,4 +1,4 @@
-"""Deterministic Git and GitHub operations for ADLC V0.6."""
+"""Deterministic Git and GitHub operations for the asf core."""
 
 from __future__ import annotations
 
@@ -93,7 +93,7 @@ def git_identity(
     )
     if not name or not email:
         raise GitOpsError(
-            "Git user.name and user.email must be configured before the ADLC can "
+            "Git user.name and user.email must be configured before ASF can "
             "create commits"
         )
     return name, email
@@ -322,9 +322,7 @@ def bootstrap_project(
             ".",
             ":(exclude).adlc/evidence/**",
         )
-        output(
-            runner, project_root, "git", "commit", "-m", "Initialize ADLC repository"
-        )
+        output(runner, project_root, "git", "commit", "-m", "Initialize ASF repository")
 
     if before_publish is not None:
         before_publish()
@@ -422,7 +420,7 @@ def publish_feature(
         "--head",
         branch,
         "--title",
-        pr_title or fallback_title or "ADLC feature",
+        pr_title or fallback_title or "ASF feature",
         "--body",
         body,
     )

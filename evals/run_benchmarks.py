@@ -39,7 +39,7 @@ FACTORY = Path(__file__).resolve().parents[1]
 BENCHMARKS = FACTORY / "evals" / "benchmarks"
 PARTS = ("gates", "review", "holdouts", "readme", "signing", "human")
 FEATURE = "feature/benchmark"
-WORKFLOW = """name: ADLC
+WORKFLOW = """name: ASF
 on: [push]
 jobs:
   verify:

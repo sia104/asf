@@ -1,4 +1,4 @@
-"""Minimal reusable ADLC configuration."""
+"""The core configuration: base branch and repository visibility."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ BRANCH_NAME = re.compile(r"^(?![./])(?!.*(?:\.\.|//|@\{|\\))[A-Za-z0-9._/-]+(?<!
 
 
 class ConfigError(ValueError):
-    """Raised when reusable ADLC configuration is invalid."""
+    """Raised when the core configuration is invalid."""
 
 
 @dataclass(frozen=True)
@@ -25,15 +25,15 @@ def load_config(adlc_root: Path) -> AdlcConfig:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
-        raise ConfigError(f"missing ADLC configuration: {path}") from error
+        raise ConfigError(f"missing core configuration: {path}") from error
     except json.JSONDecodeError as error:
-        raise ConfigError(f"invalid ADLC configuration: {error.msg}") from error
+        raise ConfigError(f"invalid core configuration: {error.msg}") from error
     if not isinstance(value, dict) or set(value) != {
         "base_branch",
         "repository_visibility",
     }:
         raise ConfigError(
-            "ADLC configuration must contain only base_branch and repository_visibility"
+            "the core configuration must contain only base_branch and repository_visibility"
         )
     base_branch = value["base_branch"]
     visibility = value["repository_visibility"]

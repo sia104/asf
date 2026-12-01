@@ -70,7 +70,7 @@ def command(*args: str, cwd: Path) -> str:
         (".asf/WORKFLOW.md", "asf-config"),
         (".asf/gates.toml", "asf-config"),
         (".adlc/evidence.py", "factory-code"),
-        (".codex/skills/spec-it/SKILL.md", "factory-code"),
+        (".codex/skills/retrospect-it/SKILL.md", "factory-code"),
         ("AGENTS.md", "factory-code"),
         ("docs/release-notes.md", "releases"),
         ("fastlane/Fastfile", "releases"),

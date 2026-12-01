@@ -1,7 +1,7 @@
 [project]
 name = "adlc-runtime"
 version = "0.6.0"
-description = "Reusable ADLC runtime verification environment"
+description = "The asf core verification environment"
 requires-python = ">=3.12"
 dependencies = []
 

@@ -1,4 +1,4 @@
-name: Canonical ADLC CI
+name: ASF CI
 
 on:
   push:
@@ -33,10 +33,10 @@ jobs:
       - name: Test bootstrap
         run: uv run --frozen pytest
 
-      - name: Sync ADLC runtime
+      - name: Sync the asf core
         run: uv sync --project .adlc --frozen --extra dev
 
-      - name: Test ADLC runtime
+      - name: Test the asf core
         run: uv run --project .adlc --frozen pytest .adlc/tests
 
       - name: Ruff

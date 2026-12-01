@@ -16,7 +16,7 @@ def make_source(tmp_path: Path) -> Path:
 
     (source / "bootstrap").mkdir(parents=True)
     (source / ".adlc" / "evidence").mkdir(parents=True)
-    (source / ".codex" / "skills" / "spec-it").mkdir(parents=True)
+    (source / ".codex" / "skills" / "retrospect-it").mkdir(parents=True)
     (source / ".github" / "workflows").mkdir(parents=True)
 
     (source / ".adlc" / "VERSION").write_text(
@@ -34,7 +34,7 @@ def make_source(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
 
-    (source / ".codex" / "skills" / "spec-it" / "SKILL.md").write_text(
+    (source / ".codex" / "skills" / "retrospect-it" / "SKILL.md").write_text(
         "skill\n",
         encoding="utf-8",
     )
@@ -105,7 +105,7 @@ def test_installs_reusable_adlc(tmp_path: Path) -> None:
 
     assert (target / ".adlc" / "VERSION").read_text().strip() == "V0.6"
     assert (target / "AGENTS.md").exists()
-    assert (target / ".codex" / "skills" / "spec-it" / "SKILL.md").exists()
+    assert (target / ".codex" / "skills" / "retrospect-it" / "SKILL.md").exists()
     assert (target / ".github" / "workflows" / "adlc.yml").exists()
 
     assert not (target / ".adlc" / "evidence" / "private.txt").exists()

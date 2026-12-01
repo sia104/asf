@@ -1,6 +1,7 @@
+"""Install the ASF core into a project (used by ``asf init``)."""
+
 from __future__ import annotations
 
-import argparse
 import fnmatch
 import hashlib
 import json
@@ -10,15 +11,12 @@ import subprocess
 import tempfile
 import uuid
 from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-DEFAULT_SOURCE = "https://github.com/sia104/ADLC.git"
-
 
 class BootstrapError(RuntimeError):
-    """Raised when an ADLC bootstrap operation cannot safely continue."""
+    """Raised when the ASF core cannot be installed safely."""
 
 
 def _sha256(path: Path) -> str:
@@ -105,7 +103,7 @@ def _load_manifest(source_root: Path) -> dict[str, Any]:
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as error:
         raise BootstrapError(
-            "bootstrap manifest is missing from the ADLC source"
+            "bootstrap manifest is missing from the ASF source"
         ) from error
     except json.JSONDecodeError as error:
         raise BootstrapError(f"invalid bootstrap manifest: {error.msg}") from error
@@ -185,7 +183,7 @@ def _check_conflicts(
 
     if install_metadata.exists():
         raise BootstrapError(
-            "ADLC is already installed; upgrade is not implemented yet"
+            "ASF is already installed here; upgrading an installed core is not supported yet"
         )
 
     for source, relative in plan:
@@ -262,7 +260,7 @@ def install_from_checkout(
     version_file = source_root / ".adlc" / "VERSION"
 
     if not version_file.is_file():
-        raise BootstrapError("ADLC VERSION file is missing")
+        raise BootstrapError("the core VERSION file is missing")
 
     adlc_version = version_file.read_text(encoding="utf-8").strip()
 
@@ -336,15 +334,6 @@ def install_from_checkout(
         raise
 
 
-def _default_ref() -> str:
-    try:
-        package_version = version("adlc-bootstrap")
-    except PackageNotFoundError:
-        return "master"
-
-    return f"v{package_version}"
-
-
 def bootstrap_from_git(
     target: Path,
     *,
@@ -386,63 +375,3 @@ def bootstrap_from_git(
             source_ref=source_ref,
             source_commit=commit,
         )
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        prog="adlc-bootstrap",
-        description="Install a versioned ADLC into a project.",
-    )
-
-    subparsers = parser.add_subparsers(
-        dest="command",
-        required=True,
-    )
-
-    init_parser = subparsers.add_parser(
-        "init",
-        help="Install ADLC into a new or existing project.",
-    )
-
-    init_parser.add_argument(
-        "target",
-        nargs="?",
-        default=".",
-        help="Target project directory.",
-    )
-
-    init_parser.add_argument(
-        "--source",
-        default=DEFAULT_SOURCE,
-        help="Canonical ADLC Git repository.",
-    )
-
-    init_parser.add_argument(
-        "--ref",
-        default=_default_ref(),
-        help="ADLC Git tag or branch.",
-    )
-
-    args = parser.parse_args()
-
-    if args.command != "init":
-        parser.error("unsupported command")
-
-    try:
-        result = bootstrap_from_git(
-            Path(args.target),
-            source_repository=str(args.source),
-            source_ref=str(args.ref),
-        )
-    except BootstrapError as error:
-        parser.exit(
-            2,
-            f"adlc-bootstrap: {error}\n",
-        )
-
-    print(f"Installed {result['adlc_version']} into {Path(args.target).resolve()}")
-    print(f"Source: {result['source_repository']} @ {result['source_ref']}")
-
-
-if __name__ == "__main__":
-    main()

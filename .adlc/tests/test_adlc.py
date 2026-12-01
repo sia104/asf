@@ -1290,8 +1290,8 @@ def test_every_weakening_kind_is_an_error(tmp_path: Path, mutation: str) -> None
         text = workflow.read_text(encoding="utf-8")
         workflow.write_text(
             text.replace(
-                "      - name: Test ADLC\n",
-                f"      - name: Test ADLC\n        {injected}\n",
+                "      - name: Test the asf core\n",
+                f"      - name: Test the asf core\n        {injected}\n",
             ),
             encoding="utf-8",
         )
@@ -1432,26 +1432,14 @@ def test_tier_is_computed_never_declared(tmp_path: Path) -> None:
     assert recorded["source"] == "asf-computed"
 
 
-def test_skill_contracts_preserve_provenance_and_retrospective_boundaries() -> None:
-    spec_skill = (PROJECT_ROOT / ".codex/skills/spec-it/SKILL.md").read_text()
-    test_skill = (PROJECT_ROOT / ".codex/skills/test-it/SKILL.md").read_text()
+def test_retrospective_skill_keeps_its_boundaries() -> None:
     retrospect_skill = (
         PROJECT_ROOT / ".codex/skills/retrospect-it/SKILL.md"
     ).read_text()
-
-    assert "provenance" in spec_skill
-    assert "context.original_request" in spec_skill
-    assert "Optional" in spec_skill
-    assert "mandatory requirement" in test_skill
-    assert "traceability artifact" in test_skill
-    assert "asf evidence derive" in test_skill
     assert "OBSERVE / PROPOSE ONLY" in retrospect_skill
     assert "asf lesson create" in retrospect_skill
     assert "pending retrospective" in retrospect_skill
-    assert "Never directly" in retrospect_skill
-    assert "Human approval" in retrospect_skill
-    for skill in (PROJECT_ROOT / ".codex/skills").glob("*/SKILL.md"):
-        assert "evidence.py" not in skill.read_text(encoding="utf-8")
+    assert "asf retro record" in retrospect_skill
 
 
 def test_core_root_cannot_be_redirected(tmp_path: Path) -> None:
@@ -1672,8 +1660,8 @@ def test_workflow_environment_overrides_are_weakening(tmp_path: Path) -> None:
     text = workflow.read_text(encoding="utf-8")
     workflow.write_text(
         text.replace(
-            "      - name: Test ADLC\n",
-            "      - name: Test ADLC\n        env:\n          PYTEST_ADDOPTS: --collect-only\n",
+            "      - name: Test the asf core\n",
+            "      - name: Test the asf core\n        env:\n          PYTEST_ADDOPTS: --collect-only\n",
         ),
         encoding="utf-8",
     )

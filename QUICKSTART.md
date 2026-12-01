@@ -9,7 +9,7 @@
 
 ```sh
 git clone https://github.com/sia104/asf ~/asf
-uv tool install --from ~/asf adlc-bootstrap   # puts `asf` and `asf-skills` on PATH
+uv tool install --from ~/asf asf   # puts `asf` and `asf-skills` on PATH
 asf-skills install --factory-root ~/asf       # skills for Claude Code and Codex
 ```
 

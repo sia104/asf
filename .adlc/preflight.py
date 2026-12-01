@@ -19,7 +19,9 @@ from external_skills import lock_issues
 from gitops import GitOpsError, git_identity, is_project_repository
 
 EXPECTED_ADLC_VERSION = "ASF-V1-dev"
-REQUIRED_SKILLS = ("spec-it", "implement-it", "test-it", "retrospect-it")
+# The ASF role skills are installed globally by asf-skills; the project keeps
+# retrospect-it, which the learning stage requires.
+REQUIRED_SKILLS = ("retrospect-it",)
 
 
 def command_output(project_root: Path, *command: str) -> str | None:

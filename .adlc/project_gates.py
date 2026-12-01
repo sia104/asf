@@ -36,7 +36,7 @@ SCANNERS = (
     ),
 )
 WORKFLOW_HEAD = f"""{GENERATED}
-name: ADLC
+name: ASF
 
 on:
   push:

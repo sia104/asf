@@ -1,4 +1,4 @@
-name: ADLC
+name: ASF core
 
 on:
   push:
@@ -22,19 +22,19 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Sync ADLC environment
+      - name: Sync the asf core environment
         run: uv sync --project .adlc --frozen --extra dev
 
-      - name: Test ADLC
+      - name: Test the asf core
         run: uv run --project .adlc --frozen pytest .adlc/tests
 
-      - name: Lint ADLC
+      - name: Lint the asf core
         run: uv run --project .adlc --frozen ruff check .adlc
 
-      - name: Check ADLC formatting
+      - name: Check asf core formatting
         run: uv run --project .adlc --frozen ruff format --check .adlc
 
-      - name: Type-check ADLC
+      - name: Type-check the asf core
         run: >
           uv run --project .adlc --frozen mypy
           .adlc/evidence.py
