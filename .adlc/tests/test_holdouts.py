@@ -40,6 +40,16 @@ SCENARIOS = [
         "command": "python3 -c print(0.9)",
         "threshold": 0.8,
     },
+    {
+        "id": "H3",
+        "reqs": ["REQ-1"],
+        "kind": "http",
+        "start": "python3 -m http.server {port} --bind 127.0.0.1",
+        "requests": [
+            {"path": "/hello.txt", "expect": {"status": 200, "body_contains": "hello"}},
+            {"path": "/missing", "expect": {"status": 404}},
+        ],
+    },
 ]
 
 
@@ -79,7 +89,7 @@ def test_sealed_holdouts_gate_evaluation(
     (repo / "tests").mkdir()
     (repo / "tests" / "test_hello.py").write_text("# REQ-1: hello.txt\n", "utf-8")
     asf(repo, "holdout", "seal", run_id, "--scenarios", str(holdouts))
-    assert manifest(repo, run_id)["holdouts"]["count"] == 2
+    assert manifest(repo, run_id)["holdouts"]["count"] == 3
 
     command("git", "switch", "-c", "feature/hello", cwd=repo)
     asf(repo, "run", "transition", run_id, "building")
@@ -96,5 +106,5 @@ def test_sealed_holdouts_gate_evaluation(
 
     outcome = json.loads(asf(repo, "holdout", "eval", run_id).stdout)
     assert outcome["passed"]
-    assert [item["satisfaction"] for item in outcome["scenarios"]] == [1.0, 1.0]
+    assert [item["satisfaction"] for item in outcome["scenarios"]] == [1.0] * 3
     asf(repo, "run", "transition", run_id, "hardening")

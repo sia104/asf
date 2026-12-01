@@ -25,6 +25,7 @@ scenarios are sealed, because the builder could have read them (§6.2).
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -34,8 +35,6 @@ import socket
 import subprocess
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -231,19 +230,20 @@ def _http(item: dict[str, Any], project_root: Path) -> list[str]:
 def _request(step: dict[str, Any], port: int) -> list[str]:
     body = step.get("body")
     data = json.dumps(body).encode() if body is not None else None
-    request = urllib.request.Request(  # noqa: S310 - a local URL we built
-        f"http://127.0.0.1:{port}{step['path']}",
-        data=data,
-        method=step.get("method", "GET"),
-        headers={"Content-Type": "application/json"} if data else {},
-    )
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT)
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:  # noqa: S310
-            status, text = response.status, response.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as error:
-        status, text = error.code, error.read().decode("utf-8", "replace")
+        connection.request(
+            step.get("method", "GET"),
+            step["path"],
+            body=data,
+            headers={"Content-Type": "application/json"} if data else {},
+        )
+        response = connection.getresponse()
+        status, text = response.status, response.read().decode("utf-8", "replace")
     except OSError as error:
         return [f"{step['path']}: {error}"]
+    finally:
+        connection.close()
     expect = step.get("expect", {})
     problems = []
     if "status" in expect and status != expect["status"]:
