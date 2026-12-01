@@ -29,7 +29,24 @@ headless agent looks like this, for example:
 
 ```sh
 asf sandbox exec RUN -- claude -p "Use asf-implement for task T1 of RUN"
+asf sandbox exec RUN -- codex exec --sandbox danger-full-access "Use asf-implement for task T2 of RUN"
 ```
+
+Codex's own Linux sandbox also uses bubblewrap. It cannot create user namespaces
+inside ASF's sandbox, so it falls back to read-only. Inside `asf sandbox exec`,
+turn Codex's sandbox off as shown above, because ASF's bubblewrap is the boundary.
+A read-only Codex is fine for reviewers.
+
+Verified on the box (Ubuntu 26.04, bubblewrap 0.11.1):
+- writes to the worktree succeed;
+- writing `.adlc/quality-gates.json` or `CONSTITUTION.md` fails with "Read-only file system";
+- `~/.config/gh`, `~/.ssh` and `~/.asf` appear empty;
+- `claude -p` and `codex exec` both answer inside the sandbox;
+- the run records `execution.sandbox: true`.
+
+Each host that runs `asf land` needs a Git identity (`git config --global
+user.name/user.email`) and its own key from `asf keys init --write`, added to
+`.asf/allowed_signers` through a PR.
 
 The first call marks the run `execution.sandbox`, which is allowed only before
 `building`. With sealed holdouts the run is then `holdout: sealed`, and a

@@ -275,9 +275,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=str(Path(__file__).resolve().parents[2]),
         help="the ASF factory checkout (default: this checkout)",
     )
+    # Accept --factory-root after the subcommand too (`asf-skills install --factory-root P`).
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--factory-root", default=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("check", help="validate every skill without installing")
-    install_parser = commands.add_parser("install", help="install globally and link")
+    commands.add_parser(
+        "check", parents=[shared], help="validate every skill without installing"
+    )
+    install_parser = commands.add_parser(
+        "install", parents=[shared], help="install globally and link"
+    )
     install_parser.add_argument("--home", default=str(Path.home()))
     install_parser.add_argument(
         "--project", action="append", default=[], help="repository to link into"

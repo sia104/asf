@@ -252,3 +252,14 @@ def test_project_links_stay_out_of_git(tmp_path: Path) -> None:
         ("git", "status", "--porcelain"), cwd=project, capture_output=True, text=True
     )
     assert status.stdout == ""
+
+
+def test_factory_root_works_before_or_after_the_subcommand(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for argv in (
+        ["--factory-root", str(PROJECT_ROOT), "check"],
+        ["check", "--factory-root", str(PROJECT_ROOT)],
+    ):
+        assert main(argv) == 0
+        assert "ok asf-build" in capsys.readouterr().out
