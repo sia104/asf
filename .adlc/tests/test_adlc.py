@@ -22,6 +22,7 @@ import evidence  # noqa: E402
 from lifecycle import advance_lifecycle, new_lifecycle  # noqa: E402
 
 FAST_GATE = "git status --short"
+FEATURE_SPEC = "# Feature spec\n\n- REQ-1: The tool shall greet the user.\n"
 PINNED_CHECKOUT = "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4"
 FAST_WORKFLOW = f"""name: ADLC
 on: [push]
@@ -136,7 +137,7 @@ def make_repository(tmp_path: Path, *, fast_gates: bool = True) -> Path:
     shutil.copy2(PROJECT_ROOT / ".gitignore", repo / ".gitignore")
     shutil.copy2(PROJECT_ROOT / "pyproject.toml", repo / "pyproject.toml")
     (repo / "specs").mkdir()
-    (repo / "specs" / "feature.md").write_text("# Feature spec\n", encoding="utf-8")
+    (repo / "specs" / "feature.md").write_text(FEATURE_SPEC, encoding="utf-8")
     if fast_gates:
         install_fast_quality_gate(repo)
 
@@ -395,7 +396,9 @@ def test_spec_change_after_freeze_returns_to_intake(tmp_path: Path) -> None:
     asf(repo, "spec", "record", run_id, "specs/feature.md")
     asf(repo, "run", "transition", run_id, "awaiting-go")
     go(repo, run_id)
-    (repo / "specs" / "feature.md").write_text("# Changed spec\n", encoding="utf-8")
+    (repo / "specs" / "feature.md").write_text(
+        FEATURE_SPEC.replace("greet", "welcome"), encoding="utf-8"
+    )
 
     blocked = asf(repo, "run", "transition", run_id, "planning", check=False)
     assert blocked.returncode == 2
@@ -414,14 +417,46 @@ def test_spec_change_after_freeze_returns_to_intake(tmp_path: Path) -> None:
     asf(repo, "run", "transition", run_id, "planning")
 
 
-def test_unimplemented_exit_fails_closed(tmp_path: Path) -> None:
+def write_plan(repo: Path, tasks: list[dict[str, Any]] | None = None) -> None:
+    (repo / "specs" / "plan.md").write_text("# Plan\n", encoding="utf-8")
+    tasks = tasks or [
+        {"id": "T1", "reqs": ["REQ-1"], "owned_files": ["src/"], "done": "greets"}
+    ]
+    (repo / "specs" / "tasks.json").write_text(json.dumps({"tasks": tasks}), "utf-8")
+
+
+def test_planning_exits_only_with_a_checked_plan(tmp_path: Path) -> None:
     repo = make_repository(tmp_path)
     run_id = create_run(repo, tmp_path)
     advance_to_planning(repo, run_id)
     blocked = asf(repo, "run", "transition", run_id, "sealing", check=False)
     assert blocked.returncode == 2
-    assert "not implemented (step 2)" in blocked.stderr
+    assert "does not pass `asf plan check`" in blocked.stderr
     assert state_of(repo, run_id) == "planning"
+    write_plan(repo)
+    assert asf(repo, "plan", "check", "specs/feature.md").returncode == 0
+    asf(repo, "run", "transition", run_id, "sealing")
+    assert manifest(repo, run_id)["plan"]["tasks"] == ["T1"]
+    command("git", "switch", "-c", "feature/plan", cwd=repo)
+    asf(repo, "run", "transition", run_id, "building")
+    assert manifest(repo, run_id)["holdout"] == "unsealed"
+
+
+def test_intake_requires_a_linted_specification(tmp_path: Path) -> None:
+    repo = make_repository(tmp_path)
+    run_id = create_run(repo, tmp_path)
+    (repo / "specs" / "feature.md").write_text(
+        "# Spec\n\n- REQ-1: Greets the user.\n- REQ-2: The tool shall TBD.\n",
+        encoding="utf-8",
+    )
+    lint = asf(repo, "spec", "lint", "specs/feature.md", check=False)
+    assert lint.returncode == 1
+    assert "REQ-1 is not in EARS form" in lint.stderr
+    assert "undecided text" in lint.stderr
+    asf(repo, "spec", "record", run_id, "specs/feature.md")
+    blocked = asf(repo, "run", "transition", run_id, "awaiting-go", check=False)
+    assert blocked.returncode == 2
+    assert "does not pass `asf spec lint`" in blocked.stderr
 
 
 def test_waiting_usage_resumes_to_prior_state(tmp_path: Path) -> None:
@@ -1192,8 +1227,6 @@ def test_building_exit_requires_fresh_executed_gates(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("source", "target", "step"),
     [
-        ("planning", "sealing", 2),
-        ("sealing", "building", 3),
         ("reviewing", "evaluating", 2),
         ("evaluating", "hardening", 3),
         ("hardening", "landing", 4),

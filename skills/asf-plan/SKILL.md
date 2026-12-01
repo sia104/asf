@@ -37,3 +37,10 @@ be planned, record a ruling or escalate. Never rewrite it.
   example `README.md`).
 - Mark tasks that are judgment-heavy (new design, unclear trade-offs) and tasks
   that are mechanical. The parent picks the implementer model from this.
+
+## Exit
+
+`asf plan check spec/<feature>/spec.md` must exit 0. It checks that `plan.md`
+exists, that every REQ-ID is covered, that the task graph is acyclic, and that
+parallel tasks own disjoint files. `asf run transition RUN sealing` runs the same
+check and records the plan's hashes in the ledger.
