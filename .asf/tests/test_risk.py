@@ -202,7 +202,7 @@ def make_repo(tmp_path: Path, workflow: str | None) -> Path:
     command("git", "config", "user.email", "asf@example.invalid", cwd=repo)
     (repo / "README.md").write_text("base\n", encoding="utf-8")
     if workflow is not None:
-        (repo / ".asf").mkdir()
+        (repo / ".asf").mkdir(exist_ok=True)
         (repo / ".asf" / "WORKFLOW.md").write_text(workflow, encoding="utf-8")
     command("git", "add", ".", cwd=repo)
     command("git", "commit", "-m", "base", cwd=repo)

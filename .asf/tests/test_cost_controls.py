@@ -100,7 +100,7 @@ def test_review_never_starts_over_the_size_budget(tmp_path: Path) -> None:
     command("git", "switch", "-c", "feature/review", cwd=repo)
     seed_building_run(repo, run_id)
     workflow = repo / ".asf" / "WORKFLOW.md"
-    workflow.parent.mkdir()
+    workflow.parent.mkdir(exist_ok=True)
     workflow.write_text(
         DEFAULT_TEXT.replace("max_changed_lines = 600", "max_changed_lines = 130"),
         encoding="utf-8",

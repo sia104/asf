@@ -1420,7 +1420,7 @@ def test_tier_is_computed_never_declared(tmp_path: Path) -> None:
     assert high["tier"] == "high"
     assert {
         "kind": "path",
-        "category": "factory-code",
+        "category": "asf-config",
         "path": ".asf/extra.py",
         "pattern": ".asf/**",
     } in high["reasons"]
