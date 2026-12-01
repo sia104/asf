@@ -53,6 +53,7 @@ from lifecycle import (
     ABANDONED,
     ESCALATED,
     FAILURE_EDGES,
+    PIPELINE_STATES,
     SUSPENDED_STATES,
     TERMINAL_STATES,
     WAITING_USAGE,
@@ -128,6 +129,9 @@ SENSITIVE_CONTENT = (
 # Exits whose exit facts are produced by a later delivery step. They fail
 # closed so that nothing passes silently before the check exists.
 NOT_IMPLEMENTED_EXITS: dict[tuple[str, str], str] = {}
+# Run bounds (§7): hitting one escalates; work never lands on a bound hit.
+REMEDIATION_LOOPS = 5
+BUILD_HOURS = 8.0
 GOVERNANCE_CONTROLS: dict[str, dict[str, str]] = {
     "feature_branch": {
         "enforcement": "technical",
@@ -1700,6 +1704,47 @@ def current_tier(root: Path, project_root: Path, base_branch: str) -> str:
     return assessment.tier
 
 
+def active_hours(manifest: dict[str, Any]) -> float:
+    """Wall-clock hours since the run started, excluding waiting-usage time."""
+
+    def moment(value: str) -> datetime:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+    now = datetime.now(UTC)
+    total = (now - moment(manifest["started_at"])).total_seconds()
+    paused_since: datetime | None = None
+    for item in manifest["transitions"]:
+        if item["to"] == WAITING_USAGE:
+            paused_since = moment(item["recorded_at"])
+        elif paused_since is not None:
+            total -= (moment(item["recorded_at"]) - paused_since).total_seconds()
+            paused_since = None
+    if paused_since is not None:
+        total -= (now - paused_since).total_seconds()
+    return total / 3600
+
+
+def remediation_loops(manifest: dict[str, Any]) -> int:
+    return sum(
+        1
+        for item in manifest["transitions"]
+        if (item["from"], item["to"]) in FAILURE_EDGES and item["to"] == "building"
+    )
+
+
+def ensure_within_bounds(manifest: dict[str, Any], target: str) -> None:
+    if target == "building" and remediation_loops(manifest) >= REMEDIATION_LOOPS:
+        raise EvidenceError(
+            f"the bound of {REMEDIATION_LOOPS} remediation loops is reached (A6); "
+            "move the run to escalated"
+        )
+    if active_hours(manifest) > BUILD_HOURS:
+        raise EvidenceError(
+            f"the {BUILD_HOURS:g}-hour wall-clock bound is reached (A6); move the "
+            "run to escalated"
+        )
+
+
 def ensure_clean_review(manifest: dict[str, Any], project_root: Path) -> None:
     """The latest review round is clean, by the strong reviewer, for this tree."""
     reviews = manifest.get("reviews", [])
@@ -1841,6 +1886,16 @@ def review_record(
             f"review round cap {entry['cap']} reached without a clean strong round "
             "(A6)",
         )
+    elif entry["verdict"] == "blocking" and (
+        remediation_loops(load_run(root, run_id)) >= REMEDIATION_LOOPS
+    ):
+        transition_run(
+            root,
+            project_root,
+            run_id,
+            ESCALATED,
+            f"remediation-loop bound {REMEDIATION_LOOPS} reached (A6)",
+        )
     elif entry["verdict"] == "blocking":
         transition_run(
             root,
@@ -1917,6 +1972,8 @@ def enforce_transition(
         ):
             if not reason:
                 raise EvidenceError(f"moving to {target} requires --reason")
+        if target in PIPELINE_STATES and current not in ("intake", "awaiting-go"):
+            ensure_within_bounds(manifest, target)
         blocked = NOT_IMPLEMENTED_EXITS.get((current, target))
         if blocked:
             raise EvidenceError(f"cannot leave {current} for {target}: {blocked}")
