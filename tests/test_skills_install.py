@@ -27,6 +27,7 @@ ROLE_SKILLS = {
     "asf-security-review",
     "asf-release",
     "asf-maintain",
+    "asf-lab",
 }
 
 

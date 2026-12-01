@@ -19,6 +19,7 @@ import attest
 import evidence
 import governance
 import holdouts
+import lab
 import landing
 import release
 import sandbox
@@ -314,6 +315,42 @@ def release_status(args: argparse.Namespace) -> int:
     report = release.status(_root(args), Path.cwd(), base)
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["releasable"] else EXIT_FAILED
+
+
+def lab_command(args: argparse.Namespace) -> int:
+    try:
+        action = (args.command_group, getattr(args, "action", None))
+        value: object
+        if action == ("board", "post"):
+            value = {"id": lab.post(args.lab, args.agent, args.text, args.reply_to)}
+        elif action == ("board", "list"):
+            value = lab.posts(args.lab, args.mentions)
+        elif action == ("board", "serve"):
+            print(f"serving the {args.lab} board on http://{args.host}:{args.port}/")
+            lab.serve(args.lab, args.host, args.port)
+            return 0
+        elif action == ("queue", "request"):
+            value = {"id": lab.request(args.lab, args.agent, Path.cwd(), args.branch)}
+        elif action == ("queue", "work"):
+            goals = lab.read_goals(Path(args.goals))
+            done = []
+            while (result := lab.work_once(args.lab, Path.cwd(), goals)) is not None:
+                done.append(result)
+                if args.once:
+                    break
+            value = done
+        else:
+            goals = lab.read_goals(Path(args.goals))
+            value = {
+                "benchmark": goals.benchmark,
+                "targets": goals.targets,
+                "time_box_hours": goals.time_box_hours,
+                "ranking": lab.report(args.lab, goals),
+            }
+    except (lab.LabError, OSError, subprocess.CalledProcessError) as error:
+        raise EvidenceError(str(error)) from error
+    print(json.dumps(value, indent=2, sort_keys=True))
+    return 0
 
 
 def decision_go(args: argparse.Namespace) -> int:
@@ -879,6 +916,48 @@ def build_parser() -> argparse.ArgumentParser:
     )
     release_state.add_argument("--base", help="default: origin/<base branch>")
     release_state.set_defaults(handler=release_status)
+    board = commands.add_parser("board", help="lab message board (§6.3)")
+    board.set_defaults(command_group="board")
+    board_commands = board.add_subparsers(dest="action", required=True)
+    board_post = board_commands.add_parser("post", help="post, or reply one level")
+    board_post.add_argument("--agent", required=True, help="e.g. agent-03")
+    board_post.add_argument("--text", required=True)
+    board_post.add_argument("--reply-to", type=int)
+    board_list = board_commands.add_parser("list", help="posts, oldest first")
+    board_list.add_argument("--mentions", help="only posts that @mention this agent")
+    board_serve = board_commands.add_parser("serve", help="read-only web viewer")
+    board_serve.add_argument("--host", default="127.0.0.1")
+    board_serve.add_argument("--port", type=int, default=8765)
+    queue = commands.add_parser("queue", help="lab resource queue (FIFO, §6.3)")
+    queue.set_defaults(command_group="queue")
+    queue_commands = queue.add_subparsers(dest="action", required=True)
+    queue_request = queue_commands.add_parser(
+        "request", help="ask the queue to benchmark a branch at its current commit"
+    )
+    queue_request.add_argument("--agent", required=True)
+    queue_request.add_argument("--branch", required=True)
+    queue_work = queue_commands.add_parser(
+        "work", help="host only: run queued requests with the GOALS.md benchmark"
+    )
+    queue_work.add_argument("--goals", required=True)
+    queue_work.add_argument("--once", action="store_true")
+    lab_parser = commands.add_parser("lab", help="lab report (§6.3)")
+    lab_parser.set_defaults(command_group="lab")
+    lab_commands = lab_parser.add_subparsers(dest="action", required=True)
+    lab_report = lab_commands.add_parser(
+        "report", help="branches ranked by queued benchmark results"
+    )
+    lab_report.add_argument("--goals", required=True)
+    for parser_ in (
+        board_post,
+        board_list,
+        board_serve,
+        queue_request,
+        queue_work,
+        lab_report,
+    ):
+        parser_.add_argument("--lab", required=True)
+        parser_.set_defaults(handler=lab_command)
     keys = commands.add_parser("keys", help="attestation signing keys")
     key_commands = keys.add_subparsers(dest="keys_command", required=True)
     key_new = key_commands.add_parser(
